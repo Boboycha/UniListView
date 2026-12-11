@@ -40,6 +40,27 @@ begin
   M := C.X + S * 0.34;
 
   case AIcon of
+    uviCopy:
+      begin
+        ACanvas.DrawRoundRect(RectF(L, T, M - S * 0.16, B - S * 0.16),
+          S * 0.05, S * 0.05, P);
+        ACanvas.DrawRoundRect(RectF(L + S * 0.16, T + S * 0.16, M, B),
+          S * 0.05, S * 0.05, P);
+      end;
+    uviGitlab:
+      begin
+        SetLength(StarPoints, 7);
+        StarPoints[0] := PointF(C.X, B);
+        StarPoints[1] := PointF(L, C.Y + S * 0.07);
+        StarPoints[2] := PointF(L + S * 0.09, T);
+        StarPoints[3] := PointF(C.X - S * 0.13, C.Y - S * 0.06);
+        StarPoints[4] := PointF(C.X + S * 0.13, C.Y - S * 0.06);
+        StarPoints[5] := PointF(M - S * 0.09, T);
+        StarPoints[6] := PointF(M, C.Y + S * 0.07);
+        ACanvas.DrawPolygon(StarPoints, P);
+        ACanvas.DrawLine(StarPoints[3], StarPoints[0], P);
+        ACanvas.DrawLine(StarPoints[4], StarPoints[0], P);
+      end;
     uviEdit:
       begin
         (* Match the outline pencil used by nbFmxDocking header actions. *)

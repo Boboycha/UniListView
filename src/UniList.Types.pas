@@ -13,6 +13,7 @@ type
   TUniTreeCheckMode = (tcmIndependent, tcmCascadeDown, tcmCascadeFull);
   TUniActionVisibility = (uavAlways, uavOnHover);
   TUniCardActionVisibility = (ucavInherit, ucavAlways, ucavOnHover);
+  TUniCardActionPlacement = (uapTrailing, uapBelowIcon);
   TUniScrollMode = (usmVertical, usmHorizontal, usmBoth);
   TUniPanMode = (upmDisabled, upmMouse, upmTouch, upmMouseAndTouch);
   TUniCardSizingMode = (ucsmFixed, ucsmResponsive, ucsmStretchColumns,
@@ -35,7 +36,9 @@ type
     uviChevronUp,
     uviChevronLeft,
     uviStar,
-    uviStarFilled
+    uviStarFilled,
+    uviGitlab,
+    uviCopy
   );
 
   TUniItemActionEvent = procedure(Sender: TObject; const AItemIndex: Integer;
@@ -54,6 +57,8 @@ type
     FEnabledField: string;
     FVisibility: TUniCardActionVisibility;
     FAction: TContainedAction;
+    FPlacement: TUniCardActionPlacement;
+    procedure SetPlacement(const Value: TUniCardActionPlacement);
     procedure SetWidth(const Value: Single);
     procedure SetVisible(const Value: Boolean);
     procedure SetVisibility(const Value: TUniCardActionVisibility);
@@ -73,6 +78,8 @@ type
        дополнение к OnItemAction (см. TUniListView.ActionItemIndex,
        который на время Execute указывает на строку, по которой кликнули). *)
     property Action: TContainedAction read FAction write SetAction;
+    property Placement: TUniCardActionPlacement read FPlacement write SetPlacement
+      default uapTrailing;
   public
     constructor Create(Collection: TCollection); override;
     procedure Assign(Source: TPersistent); override;
@@ -200,6 +207,7 @@ begin
   FEnabled := True;
   FIcon := uviNone;
   FVisibility := ucavInherit;
+  FPlacement := uapTrailing;
 end;
 
 procedure TUniCardAction.Assign(Source: TPersistent);
@@ -221,7 +229,15 @@ begin
   FVisibleField := Action.FVisibleField;
   FEnabledField := Action.FEnabledField;
   FVisibility := Action.FVisibility;
+  FPlacement := Action.FPlacement;
   SetAction(Action.FAction);
+  Changed(False);
+end;
+
+procedure TUniCardAction.SetPlacement(const Value: TUniCardActionPlacement);
+begin
+  if FPlacement = Value then Exit;
+  FPlacement := Value;
   Changed(False);
 end;
 

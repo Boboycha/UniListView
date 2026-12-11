@@ -542,6 +542,10 @@ type
     function ItemIcon(AItem: TUniListItem): TUniVectorIcon;
     function ItemSecondaryIcon(AItem: TUniListItem): TUniVectorIcon;
     function ActionVisible(AItem: TUniListItem; AAction: TUniCardAction): Boolean;
+    function BelowIconAction(AAction: TUniCardAction): Boolean;
+    function BelowIconMinHeight: Single;
+    function CardActionRect(const AItemIndex, AActionIndex: Integer;
+      const R: TRectF): TRectF;
     function ActionDisplayed(const AItemIndex: Integer;
       AAction: TUniCardAction): Boolean;
     function ActionEnabled(AItem: TUniListItem; AAction: TUniCardAction): Boolean;
@@ -585,6 +589,7 @@ type
     property EditText: string read GetEditText write SetEditText;
     property EditError: string read FEditError;
     property ActiveFieldName: string read FActiveFieldName;
+    function ActionBounds(const AItemIndex, AActionIndex: Integer): TRectF;
     procedure Clear;
     procedure ExpandAll;
     procedure CollapseAll;
@@ -2061,7 +2066,9 @@ begin
      (IconValue >= Ord(Low(TUniVectorIcon))) and
      (IconValue <= Ord(High(TUniVectorIcon))) then
     Exit(TUniVectorIcon(IconValue));
-  if IconName = 'edit' then Result := uviEdit
+  if IconName = 'gitlab' then Result := uviGitlab
+  else if IconName = 'copy' then Result := uviCopy
+  else if IconName = 'edit' then Result := uviEdit
   else if IconName = 'delete' then Result := uviDelete
   else if IconName = 'open' then Result := uviOpen
   else if IconName = 'more' then Result := uviMore
@@ -2085,7 +2092,9 @@ begin
      (IconValue >= Ord(Low(TUniVectorIcon))) and
      (IconValue <= Ord(High(TUniVectorIcon))) then
     Exit(TUniVectorIcon(IconValue));
-  if IconName = 'edit' then Result := uviEdit
+  if IconName = 'gitlab' then Result := uviGitlab
+  else if IconName = 'copy' then Result := uviCopy
+  else if IconName = 'edit' then Result := uviEdit
   else if IconName = 'delete' then Result := uviDelete
   else if IconName = 'open' then Result := uviOpen
   else if IconName = 'more' then Result := uviMore
@@ -2104,6 +2113,103 @@ begin
   Result := AAction.Visible;
   if Result and (AAction.VisibleField <> '') then
     Result := AItem.FieldAsBoolean(AAction.VisibleField, True);
+end;
+
+function TUniListView.BelowIconAction(AAction: TUniCardAction): Boolean;
+begin
+  Result := FCardTemplate.ShowIcon and (AAction.Placement = uapBelowIcon);
+end;
+
+function TUniListView.BelowIconMinHeight: Single;
+var A: TUniCardAction; I: Integer; H, Padding: Single;
+begin
+  Result := 0;
+  if not FCardTemplate.ShowIcon or not FCardTemplate.ShowActions then Exit;
+  H := 0;
+  for I := 0 to FActions.Count - 1 do
+  begin
+    A := FActions[I];
+    if A.Visible and BelowIconAction(A) then
+      H := H + Min(A.Width, FCardTemplate.IconBoxSize) + 4;
+  end;
+  if H <= 0 then Exit;
+  Padding := FCardTemplate.InnerPadding;
+  if FCardLayout = uclFullWidth then Padding := FULL_WIDTH_CARD_VERTICAL_PADDING;
+  // Reserve the badge lane even on rows without icon2, independent of hover.
+  Result := Padding * 2 + FCardTemplate.IconBoxSize + 4 +
+    FCardTemplate.IconSize * 0.64 + H;
+end;
+
+function TUniListView.CardActionRect(const AItemIndex, AActionIndex: Integer;
+  const R: TRectF): TRectF;
+var I: Integer; X, Y, W, Padding, TopPadding, Gap: Single;
+begin
+  Result := TRectF.Empty;
+  if (AItemIndex < 0) or (AItemIndex >= FItems.Count) or
+     (AActionIndex < 0) or (AActionIndex >= FActions.Count) or
+     not FCardTemplate.ShowActions or
+     not ActionVisible(FItems[AItemIndex], FActions[AActionIndex]) then Exit;
+  Padding := FCardTemplate.InnerPadding; TopPadding := Padding;
+  Gap := GRID_CARD_ACTION_GAP;
+  if FCardLayout = uclFullWidth then
+  begin
+    Padding := FULL_WIDTH_CARD_HORIZONTAL_PADDING;
+    TopPadding := FULL_WIDTH_CARD_VERTICAL_PADDING;
+    Gap := FULL_WIDTH_CARD_ACTION_GAP;
+  end;
+  if BelowIconAction(FActions[AActionIndex]) then
+  begin
+    X := R.Left + Padding + FCardTemplate.IconBoxSize * 0.5;
+    if CheckBoxesVisible then
+      if FCardLayout = uclFullWidth then X := X + FULL_WIDTH_CARD_CHECKBOX_SPACE
+      else X := X + GRID_CARD_CHECKBOX_SIZE + GRID_CARD_CHECKBOX_GAP;
+    Y := R.Top + TopPadding + FCardTemplate.IconBoxSize + 4;
+    if ItemSecondaryIcon(FItems[AItemIndex]) <> uviNone then
+      Y := Y + FCardTemplate.IconSize * 0.64 + 4;
+    for I := 0 to AActionIndex do
+      if BelowIconAction(FActions[I]) and ActionVisible(FItems[AItemIndex], FActions[I]) then
+      begin
+        W := Min(FActions[I].Width, FCardTemplate.IconBoxSize);
+        if I = AActionIndex then Exit(RectF(X - W * 0.5, Y, X + W * 0.5, Y + W));
+        Y := Y + W + 4;
+      end;
+  end
+  else
+  begin
+    X := R.Right - Padding;
+    if CardTreeActive and CardTreeItemHasChildren(AItemIndex) then
+      X := X - FCardTreeNavigationIconSize - CARD_TREE_ICON_PADDING;
+    if CardTreeActive and (FCardTreeMode = ctmExplorer) and
+       FCardTreeExplorerShowChildCount and CardTreeItemIsParent(AItemIndex) then
+      X := X - CARD_TREE_BADGE_WIDTH - CARD_TREE_BADGE_GAP;
+    for I := FActions.Count - 1 downto 0 do
+      if not BelowIconAction(FActions[I]) and ActionDisplayed(AItemIndex, FActions[I]) then
+      begin
+        W := FActions[I].Width;
+        if I = AActionIndex then Exit(RectF(X - W, R.Top + TopPadding, X, R.Top + TopPadding + W));
+        X := X - W - Gap;
+      end;
+  end;
+end;
+
+function TUniListView.ActionBounds(const AItemIndex, AActionIndex: Integer): TRectF;
+var D: Integer;
+begin
+  EnsureLayout;
+  Result := TRectF.Empty;
+  if (AActionIndex < 0) or (AActionIndex >= FActions.Count) or
+     not FCardTemplate.ShowActions or not ActionDisplayed(AItemIndex, FActions[AActionIndex]) then Exit;
+  if FViewMode = uvmList then
+  begin
+    for D := 0 to DisplayItemCount - 1 do
+      if DisplayItemIndex(D) = AItemIndex then
+        Exit(ListActionRect(FItems[AItemIndex], ListRowRect(D), AActionIndex));
+  end
+  else
+  begin
+    D := CardDisplayIndexOf(AItemIndex);
+    if D >= 0 then Result := CardActionRect(AItemIndex, AActionIndex, CardRect(D));
+  end;
 end;
 
 function TUniListView.ActionDisplayed(const AItemIndex: Integer;
@@ -2236,7 +2342,8 @@ begin
     begin
       ActionWidth := 0;
       for ActionIndex := 0 to FActions.Count - 1 do
-        if ActionVisible(Item, FActions[ActionIndex]) then
+        if ActionVisible(Item, FActions[ActionIndex]) and
+           not BelowIconAction(FActions[ActionIndex]) then
           ActionWidth := ActionWidth + FActions[ActionIndex].Width +
             GRID_CARD_ACTION_GAP;
       MaximumActionWidth := Max(MaximumActionWidth, ActionWidth);
@@ -2245,6 +2352,7 @@ begin
   else
     for ActionIndex := 0 to FActions.Count - 1 do
       if FActions[ActionIndex].Visible and
+         not BelowIconAction(FActions[ActionIndex]) and
          (FActions[ActionIndex].VisibleField = '') then
         MaximumActionWidth := MaximumActionWidth +
           FActions[ActionIndex].Width + GRID_CARD_ACTION_GAP;
@@ -2561,9 +2669,9 @@ var
   TitleColumn, SubtitleColumn, DetailColumn, TrailingColumn: TUniListColumn;
 begin
   if not FCardTemplate.AutoCardHeight and not AForceContentHeight then
-    Exit(FCardHeight);
+    Exit(Max(FCardHeight, BelowIconMinHeight));
   if (AItemIndex < 0) or (AItemIndex >= FItems.Count) then
-    Exit(FCardHeight);
+    Exit(Max(FCardHeight, BelowIconMinHeight));
 
   FullWidthValues(FItems[AItemIndex], TitleValue, SubtitleValue, DetailValue,
     TrailingValue, TitleColumn, SubtitleColumn, DetailColumn, TrailingColumn);
@@ -2581,7 +2689,8 @@ begin
   ActionWidth := 0;
   if FCardTemplate.ShowActions then
     for ActionIndex := 0 to FActions.Count - 1 do
-      if ActionVisible(FItems[AItemIndex], FActions[ActionIndex]) then
+      if ActionVisible(FItems[AItemIndex], FActions[ActionIndex]) and
+         not BelowIconAction(FActions[ActionIndex]) then
       begin
         if ActionWidth > 0 then
           ActionWidth := ActionWidth + FULL_WIDTH_CARD_ACTION_GAP;
@@ -2632,6 +2741,7 @@ begin
     FULL_WIDTH_CARD_VERTICAL_PADDING * 2;
   if FCardTemplate.MaxCardHeight > 0 then
     Result := Min(Result, FCardTemplate.MaxCardHeight);
+  Result := Max(Result, BelowIconMinHeight);
 end;
 
 function TUniListView.MeasureCardHeight(const AIndex: Integer): Single;
@@ -2642,7 +2752,7 @@ begin
   if FCardLayout = uclFullWidth then
     Exit(MeasureFullWidthCardHeight(AIndex));
   if not FCardTemplate.AutoCardHeight then
-    Exit(FCardHeight);
+    Exit(Max(FCardHeight, BelowIconMinHeight));
 
   Item := FItems[AIndex];
   H := FCardTemplate.InnerPadding * 2;
@@ -2670,6 +2780,7 @@ begin
   Result := Max(FCardHeight, H);
   if FCardTemplate.MaxCardHeight > 0 then
     Result := Min(Result, FCardTemplate.MaxCardHeight);
+  Result := Max(Result, BelowIconMinHeight);
 end;
 
 function TUniListView.CardWidthForViewport(
@@ -3547,7 +3658,8 @@ begin
     ActionX := ActionX - CARD_TREE_BADGE_WIDTH - CARD_TREE_BADGE_GAP;
   if FCardTemplate.ShowActions then
     for ActionIndex := FActions.Count - 1 downto 0 do
-      if ActionVisible(Item, FActions[ActionIndex]) then
+      if ActionVisible(Item, FActions[ActionIndex]) and
+           not BelowIconAction(FActions[ActionIndex]) then
         ActionX := ActionX - FActions[ActionIndex].Width -
           FULL_WIDTH_CARD_ACTION_GAP;
   if ActionX < R.Right - FULL_WIDTH_CARD_HORIZONTAL_PADDING then
@@ -3612,21 +3724,10 @@ begin
 
   if not AreActionsVisibleForItem(AItemIndex) then
     Exit;
-  ActionX := R.Right - FULL_WIDTH_CARD_HORIZONTAL_PADDING;
-  if CardTreeActive and CardTreeItemHasChildren(AItemIndex) then
-    ActionX := ActionX - FCardTreeNavigationIconSize -
-      CARD_TREE_ICON_PADDING;
-  if CardTreeActive and (FCardTreeMode = ctmExplorer) and
-     FCardTreeExplorerShowChildCount and
-     CardTreeItemIsParent(AItemIndex) then
-    ActionX := ActionX - CARD_TREE_BADGE_WIDTH - CARD_TREE_BADGE_GAP;
   for ActionIndex := FActions.Count - 1 downto 0 do
     if ActionDisplayed(AItemIndex, FActions[ActionIndex]) then
     begin
-      ActionRect := RectF(ActionX - FActions[ActionIndex].Width,
-        R.Top + FULL_WIDTH_CARD_VERTICAL_PADDING, ActionX,
-        R.Top + FULL_WIDTH_CARD_VERTICAL_PADDING +
-          FActions[ActionIndex].Width);
+      ActionRect := CardActionRect(AItemIndex, ActionIndex, R);
       IsHot := (FHotHit.Kind = uchAction) and
         (FHotHit.ItemIndex = AItemIndex) and
         (FHotHit.ActionIndex = ActionIndex);
@@ -3656,7 +3757,6 @@ begin
       if FActions[ActionIndex].Icon <> uviNone then
         DrawVectorIcon(ACanvas, FActions[ActionIndex].Icon, IconRect,
           IconColor, 1.8);
-      ActionX := ActionRect.Left - FULL_WIDTH_CARD_ACTION_GAP;
     end;
 end;
 
@@ -3672,7 +3772,7 @@ var
   SecondaryIcon: TUniVectorIcon;
   Bg, IconColor, RuleBackground, RuleText, CardTextColor: TAlphaColor;
   UseRuleBackground, UseRuleText: Boolean;
-  TextX, TextY, ActionX, W: Single;
+  TextX, TextY, W: Single;
   I: Integer;
   AR, IconBox, IconRect, LR, CheckRect: TRectF;
   IsHot, IsPressed: Boolean;
@@ -3825,20 +3925,10 @@ begin
     ACanvas.Restore;
   end;
   if not AreActionsVisibleForItem(AIndex) then Exit;
-  ActionX := R.Right - FCardTemplate.InnerPadding;
-  if CardTreeActive and CardTreeItemHasChildren(AIndex) then
-    ActionX := ActionX - FCardTreeNavigationIconSize -
-      CARD_TREE_ICON_PADDING;
-  if CardTreeActive and (FCardTreeMode = ctmExplorer) and
-     FCardTreeExplorerShowChildCount and
-     CardTreeItemIsParent(AIndex) then
-    ActionX := ActionX - CARD_TREE_BADGE_WIDTH - CARD_TREE_BADGE_GAP;
   for I := FActions.Count - 1 downto 0 do
     if ActionDisplayed(AIndex, FActions[I]) then
     begin
-      AR := RectF(ActionX - FActions[I].Width,
-        R.Top + FCardTemplate.InnerPadding,
-        ActionX, R.Top + FCardTemplate.InnerPadding + FActions[I].Width);
+      AR := CardActionRect(AIndex, I, R);
       IsHot := (FHotHit.Kind = uchAction) and
         (FHotHit.ItemIndex = AIndex) and (FHotHit.ActionIndex = I);
       IsPressed := (FPressedHit.Kind = uchAction) and
@@ -3862,7 +3952,6 @@ begin
       IconRect := AR; IconRect.Inflate(-5, -5);
       if FActions[I].Icon <> uviNone then
         DrawVectorIcon(ACanvas, FActions[I].Icon, IconRect, IconColor, 1.8);
-      ActionX := AR.Left - GRID_CARD_ACTION_GAP;
     end;
   finally
     PerfTimer.Stop;
@@ -5199,7 +5288,6 @@ function TUniListView.HitTestAt(const P: TPointF): TUniCardHit;
 var
   I, A, ItemIndex: Integer;
   R, AR, TR: TRectF;
-  ActionGap, ActionPadding, ActionTop, ActionX: Single;
   Part: TUniTextPart;
   PerfTimer: TUniPerfScope;
 begin
@@ -5297,29 +5385,10 @@ begin
       end;
     end;
     if AreActionsVisibleForItem(ItemIndex) then
-    begin
-      if FCardLayout = uclFullWidth then
-      begin
-        ActionPadding := FULL_WIDTH_CARD_HORIZONTAL_PADDING;
-        ActionTop := FULL_WIDTH_CARD_VERTICAL_PADDING;
-        ActionGap := FULL_WIDTH_CARD_ACTION_GAP;
-      end
-      else
-      begin
-        ActionPadding := FCardTemplate.InnerPadding;
-        ActionTop := FCardTemplate.InnerPadding;
-        ActionGap := GRID_CARD_ACTION_GAP;
-      end;
-      ActionX := R.Right - ActionPadding;
-      if CardTreeActive and CardTreeItemHasChildren(ItemIndex) then
-        ActionX := ActionX - FCardTreeNavigationIconSize -
-          CARD_TREE_ICON_PADDING;
       for A := FActions.Count - 1 downto 0 do
         if ActionDisplayed(ItemIndex, FActions[A]) then
         begin
-          AR := RectF(ActionX - FActions[A].Width,
-            R.Top + ActionTop, ActionX,
-            R.Top + ActionTop + FActions[A].Width);
+          AR := CardActionRect(ItemIndex, A, R);
           if AR.Contains(P) then
           begin
             Result.Kind := uchAction;
@@ -5327,9 +5396,7 @@ begin
             Result.ActionIndex := A;
             Exit;
           end;
-          ActionX := AR.Left - ActionGap;
         end;
-    end;
     if FCardTemplate.SelectableText then
       for Part := utpTitle to utpDetail do
       begin
@@ -5566,6 +5633,17 @@ begin
     else
       FCardTreeHotBreadcrumb := -1;
     FHotHit := NewHit;
+    if NewHit.Kind = uchAction then
+    begin
+      Hint := '';
+      if Assigned(FActions[NewHit.ActionIndex].Action) then
+        Hint := FActions[NewHit.ActionIndex].Action.Hint;
+      if Hint = '' then Hint := FActions[NewHit.ActionIndex].Caption;
+      if (Hint = '') and Assigned(FActions[NewHit.ActionIndex].Action) then
+        Hint := FActions[NewHit.ActionIndex].Action.Caption;
+      ShowHint := Hint <> '';
+    end
+    else Hint := '';
     if (FViewMode = uvmList) and (ListHeaderDividerHit(P) >= 0) then
       Cursor := crSizeWE
     else if NewHit.Kind = uchText then
@@ -5779,7 +5857,7 @@ begin
            чтобы обработчики, читающие текущее выделение (а не ActionItemIndex
            напрямую), продолжали работать без переделки. *)
         SetSelectedIndex(Hit.ItemIndex);
-        DoItemClick(Hit.ItemIndex);
+        if CardAction.Placement = uapTrailing then DoItemClick(Hit.ItemIndex);
         FActionItemIndex := Hit.ItemIndex;
         try
           CardAction.Action.Execute;
@@ -5790,7 +5868,8 @@ begin
       else if Assigned(FOnItemAction) then
         FOnItemAction(Self, Hit.ItemIndex, CardAction.Name);
     end
-    else if Hit.ItemIndex >= 0 then
+    else if (Hit.ItemIndex >= 0) and not ((Hit.Kind = uchAction) and
+      (FActions[Hit.ActionIndex].Placement = uapBelowIcon)) then
     begin
       if (FCardTreeMode = ctmExplorer) and
          FCardTreeExplorerNavigateOnCardClick and
@@ -5992,7 +6071,8 @@ begin
       RightEdge := RightEdge - CARD_TREE_BADGE_WIDTH - CARD_TREE_BADGE_GAP;
     if FCardTemplate.ShowActions then
       for I := FActions.Count - 1 downto 0 do
-        if ActionVisible(FItems[AItemIndex], FActions[I]) then
+        if ActionVisible(FItems[AItemIndex], FActions[I]) and
+           not BelowIconAction(FActions[I]) then
           RightEdge := RightEdge - FActions[I].Width - FULL_WIDTH_CARD_ACTION_GAP;
     if RightEdge < R.Right - FULL_WIDTH_CARD_HORIZONTAL_PADDING then
       RightEdge := RightEdge - FULL_WIDTH_CARD_GAP;
@@ -6310,7 +6390,11 @@ procedure TUniListView.DblClick;
 var
   ColumnIndex: Integer;
   MousePos: TPointF;
+  ActionHit: TUniCardHit;
 begin
+  ActionHit := HitTestAt(FMouseDownPos);
+  if (ActionHit.Kind = uchAction) and
+     (FActions[ActionHit.ActionIndex].Placement = uapBelowIcon) then Exit;
   inherited;
   MousePos := FMouseDownPos;
   if BeginEditAt(MousePos) then
