@@ -113,7 +113,8 @@ type
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
-    procedure OpenDropDown;
+    procedure OpenDropDown; overload;
+    procedure OpenDropDown(const AAnchor: TControl); overload;
     procedure CloseDropDown;
     procedure ToggleDropDown;
     property IsDropDownOpen: Boolean read FIsDropDownOpen;
@@ -636,6 +637,11 @@ begin
 end;
 
 procedure TUniDropDown.OpenDropDown;
+begin
+  OpenDropDown(Self);
+end;
+
+procedure TUniDropDown.OpenDropDown(const AAnchor: TControl);
 var
   AllowOpen: Boolean;
 begin
@@ -646,7 +652,7 @@ begin
     if not FDestroying then
       UniTraceAbsoluteEnabled(AbsoluteEnabled);
   end;
-  if FDestroying or not AbsoluteEnabled then
+  if FDestroying or not AbsoluteEnabled or (AAnchor = nil) then
     Exit;
   if UniPopupDiagnosticsEnabled then
     UniTracePopupContentAssigned(FPopupContent <> nil);
@@ -678,7 +684,7 @@ begin
     if not AllowOpen or FDestroying or not AbsoluteEnabled or
        (FPopupContent = nil) or FPopupHost.IsOpen then
       Exit;
-    FPopupHost.ShowPopup(Self, FPopupContent);
+    FPopupHost.ShowPopup(AAnchor, FPopupContent);
   finally
     FOpening := False;
   end;

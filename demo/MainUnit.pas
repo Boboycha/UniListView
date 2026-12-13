@@ -7,7 +7,7 @@ uses
   FMX.Types, FMX.Controls, FMX.Controls.Presentation, FMX.Forms, FMX.StdCtrls,
   FMX.Edit, FMX.ListBox, FMX.Objects, FMX.Layouts, FMX.ActnList, FMX.Filter.Effects, FMX.Dialogs, FMX.Styles,
   UniList.Types, UniList.Items, UniList.Columns, UniList.Theme, UniList.Rules,
-  UniList.Control;
+  UniList.Editors, UniList.RuleEditor, UniList.Control;
 
 type
   TMainForm = class(TForm)
@@ -18,6 +18,10 @@ type
     ThemeComboBox: TComboBox;
     JsonButton: TButton;
     Toolbar: TRectangle;
+    FiltersHost: TLayout;
+    RulesHost: THorzScrollBox;
+    RulesButton: TButton;
+    ResetRulesButton: TButton;
     SearchEdit: TEdit;
     ModeLayout: TLayout;
     CardsButton: TButton;
@@ -59,6 +63,8 @@ type
     OpenStyleDialog: TOpenDialog;
     actLoadStyle: TAction;
     procedure actLoadStyleExecute(Sender: TObject);
+    procedure ToggleRules(Sender: TObject);
+    procedure ResetRules(Sender: TObject);
     procedure FormCreate(Sender: TObject);
     procedure FormKeyDown(Sender: TObject; var Key: Word;
       var KeyChar: WideChar; Shift: TShiftState);
@@ -85,6 +91,8 @@ type
       AItem: TUniListItem; AChecked: Boolean);
     procedure UniListView1StateChanged(Sender: TObject);
   private
+    FFilters: TUniFilterBar;
+    FRules: TUniColorRulesEditor;
     FEventText: string;
     FStyleFiles: TStringList;
     FEmbeddedStyleBook: TStyleBook;
@@ -93,6 +101,8 @@ type
     procedure InstallStyle(const AStyle: TStyleBook);
     procedure FieldEdited(Sender: TObject; AItem: TUniListItem;
       const AFieldName: string; const AOldValue, ANewValue: TValue);
+    procedure ClearSearch(Sender: TObject);
+    procedure EditorChanged(Sender: TObject);
     procedure ConfigureList;
     procedure PopulateDemo(const AItemCount: Integer);
     procedure FillStyles;
@@ -138,6 +148,15 @@ begin
   CardSizingComboBox.Items.Add('Auto by title');
   CardSizingComboBox.ItemIndex := 0;
   ConfigureList;
+  FFilters := TUniFilterBar.Create(Self);
+  FFilters.Parent := FiltersHost;
+  FFilters.Align := TAlignLayout.Client;
+  FFilters.Bind(UniListView1);
+  FFilters.OnChange := EditorChanged;
+  FFilters.OnReset := ClearSearch;
+  FRules := TUniColorRulesEditor.Create(Self);
+  FRules.Parent := RulesHost;
+  FRules.OnChange := EditorChanged;
   PopulateDemo(32);
   ApplyMode(MODE_CARDS);
   ApplySelectedStyle;
@@ -154,7 +173,6 @@ procedure TMainForm.ConfigureList;
 var
   Column: TUniListColumn;
   CardAction: TUniCardAction;
-  Rule: TUniColorRule;
 begin
   UniListView1.BeginUpdate;
   try
@@ -188,9 +206,9 @@ begin
     Column.LayoutID := 'latency';
     Column.FieldName := 'latency';
     Column.Caption := 'Latency';
-    Column.Width := 90;
+    Column.Width := 138;
     Column.DataType := ucdtInteger;
-    Column.Alignment := TTextAlign.Trailing;
+    Column.Alignment := TTextAlign.Leading;
     Column.CardRole := ucrTrailing;
     Column := UniListView1.Columns.Add;
     Column.LayoutID := 'id';
@@ -221,22 +239,7 @@ begin
     CardAction.Width := 28;
     CardAction.Visibility := ucavOnHover;
 
-    UniListView1.ColorRules.Clear;
-    Rule := UniListView1.ColorRules.Add;
-    Rule.FieldName := 'status';
-    Rule.Operator := ucroContains;
-    Rule.Value := 'Degraded';
-    Rule.Scope := ucrsCell;
-    Rule.TargetColumn := 'status';
-    Rule.UseThemeColors := True;
-    Rule.ThemeTone := ucrttWarning;
-    Rule := UniListView1.ColorRules.Add;
-    Rule.FieldName := 'status';
-    Rule.Operator := ucroContains;
-    Rule.Value := 'Offline';
-    Rule.Scope := ucrsRow;
-    Rule.UseThemeColors := True;
-    Rule.ThemeTone := ucrttDanger;
+    ResetRules(nil);
 
     UniListView1.CardTemplate.TitleField := 'name';
     UniListView1.CardTemplate.TextField := 'description';
@@ -255,6 +258,88 @@ begin
     UniListView1.MultiCheck := True;
   finally
     UniListView1.EndUpdate;
+  end;
+end;
+
+procedure TMainForm.ToggleRules(Sender: TObject);
+begin
+  RulesHost.Visible := not RulesHost.Visible;
+  Sidebar.Visible := not RulesHost.Visible;
+  ResetRulesButton.Visible := RulesHost.Visible;
+  if RulesHost.Visible then RulesButton.Text := 'Hide rules'
+  else RulesButton.Text := 'Color rules';
+end;
+
+procedure TMainForm.ClearSearch(Sender: TObject);
+begin
+  SearchEdit.Text := '';
+end;
+
+procedure TMainForm.EditorChanged(Sender: TObject);
+begin
+  if FRules.ErrorText <> '' then FEventText := FRules.ErrorText
+  else if FFilters.FilterError <> '' then FEventText := FFilters.FilterError
+  else FEventText := FFilters.Summary;
+  UpdateStatus;
+end;
+
+procedure TMainForm.ResetRules(Sender: TObject);
+var
+  Rule: TUniColorRule;
+begin
+  UniListView1.ColorRules.BeginUpdate;
+  try
+    UniListView1.ColorRules.Clear;
+    Rule := UniListView1.ColorRules.Add;
+    Rule.FieldName := 'status';
+    Rule.Operator := ucroContains;
+    Rule.Value := 'Degraded';
+    Rule.Scope := ucrsCell;
+    Rule.TargetColumn := 'status';
+    Rule.UseBackgroundColor := True;
+    Rule.UseThemeColors := True;
+    Rule.ThemeTone := ucrttWarning;
+    Rule := UniListView1.ColorRules.Add;
+    Rule.FieldName := 'status';
+    Rule.Operator := ucroContains;
+    Rule.Value := 'Offline';
+    Rule.Scope := ucrsRow;
+    Rule.UseBackgroundColor := True;
+    Rule.UseThemeColors := True;
+    Rule.ThemeTone := ucrttDanger;
+
+    Rule := UniListView1.ColorRules.Add;
+    Rule.FieldName := 'latency';
+    Rule.Operator := ucroGreaterOrEqual;
+    Rule.Value := '60';
+    Rule.Scope := ucrsCell;
+    Rule.TargetColumn := 'latency';
+    Rule.UseBackgroundColor := True;
+    Rule.BackgroundColor := $608A67EE;
+
+    Rule := UniListView1.ColorRules.Add;
+    Rule.FieldName := 'status';
+    Rule.Value := 'Offline';
+    Rule.Scope := ucrsCardBorder;
+    Rule.UseBackgroundColor := True;
+    Rule.UseThemeColors := True;
+    Rule.ThemeTone := ucrttDanger;
+
+    Rule := UniListView1.ColorRules.Add;
+    Rule.FieldName := 'status';
+    Rule.Value := 'Degraded';
+    Rule.Scope := ucrsCardIcon;
+    Rule.UseTextColor := True;
+    Rule.UseBackgroundColor := True;
+    Rule.UseThemeColors := True;
+    Rule.ThemeTone := ucrttWarning;
+  finally
+    UniListView1.ColorRules.EndUpdate;
+  end;
+  if FRules <> nil then
+  begin
+    FRules.Bind(UniListView1);
+    EditorChanged(nil);
   end;
 end;
 
@@ -434,6 +519,20 @@ begin
   TreeCommandsLabel.TextSettings.FontColor := UniListView1.SecondaryTextColor;
   StatusLabel.TextSettings.FontColor := UniListView1.TextColor;
   EventLabel.TextSettings.FontColor := UniListView1.SecondaryTextColor;
+  for var I := 0 to FRules.ComponentCount-1 do
+  begin
+    var C := FRules.Components[I];
+    if C is TLabel then
+    begin
+      TLabel(C).StyledSettings := [];
+      TLabel(C).TextSettings.FontColor := UniListView1.TextColor;
+    end
+    else if C is TCheckBox then
+    begin
+      TCheckBox(C).StyledSettings := [];
+      TCheckBox(C).TextSettings.FontColor := UniListView1.TextColor;
+    end;
+  end;
   UpdateModeButtons;
 end;
 
@@ -465,6 +564,7 @@ begin
   ExpandAllButton.Enabled := AMode = MODE_TREE;
   CollapseAllButton.Enabled := AMode = MODE_TREE;
   CardSizingComboBox.Enabled := AMode = MODE_CARDS;
+  FRules.Bind(UniListView1);
   FEventText := 'View changed';
   UpdateModeButtons;
   UpdateStatus;

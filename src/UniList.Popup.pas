@@ -38,7 +38,7 @@ type
 
   TUniPopupClosedEvent = procedure(Sender: TObject;
     const AReason: TUniPopupCloseReason) of object;
-  TUniPopupHost = class(TComponent)
+  TUniPopupHost = class(TComponent, IFreeNotification)
   private
     FPlacement: TUniPopupPlacement;
     FWidthMode: TUniPopupWidthMode;
@@ -87,6 +87,8 @@ type
     FBorderColor: TAlphaColor;
     FShadowColor: TAlphaColor;
     FTextContrastColor: TAlphaColor;
+    procedure IFreeNotification.FreeNotification = FmxObjectRemoving;
+    procedure FmxObjectRemoving(AObject: TObject);
     procedure SetThemeName(const Value: string);
     procedure SetResizable(const Value: Boolean);
     procedure SetMinPopupWidth(const Value: Single);
@@ -479,7 +481,9 @@ end;
 procedure TUniPopupHost.InternalClose(
   const AReason: TUniPopupCloseReason);
 var
-  AnchorToFocus: TControl;
+  AnchorToFocus, PreviousFocus: TControl;
+  FormToRestore: TCommonCustomForm;
+  FocusObject: TFmxObject;
   ContentToRestore: TControl;
   OriginalParent: TFmxObject;
   OriginalAlign: TAlignLayout;
@@ -499,6 +503,8 @@ begin
     FHasSessionUserSize := False;
     FHasSessionResizeOrigin := False;
     AnchorToFocus := FAnchor;
+    PreviousFocus := FPreviousFocused;
+    FormToRestore := FForm;
     ContentToRestore := FContent;
     OriginalParent := FOriginalParent;
     OriginalAlign := FOriginalAlign;
@@ -510,6 +516,17 @@ begin
       FForm.OnKeyDown := FPreviousFormKeyDown;
     FPreviousFormKeyDown := nil;
     FIsOpen := False;
+
+    // Clear focus while the popup controls still belong to this form. A hidden
+    // popup with its original nil parent must not remain the form's focus.
+    if (FForm <> nil) and (FForm.Focused <> nil) then
+    begin
+      FocusObject := FForm.Focused.GetObject;
+      while (FocusObject <> nil) and (FocusObject <> FOverlay) do
+        FocusObject := FocusObject.Parent;
+      if FocusObject = FOverlay then
+        FForm.Focused := nil;
+    end;
 
     if (ContentToRestore <> nil) and
        not (csDestroying in ContentToRestore.ComponentState) then
@@ -537,7 +554,14 @@ begin
     FPreviousFocused := nil;
     DestroyPopupControls;
 
-    if (AnchorToFocus <> nil) and
+    if (AReason <> upcrOwnerDestroyed) and (PreviousFocus <> nil) and
+       not (csDestroying in PreviousFocus.ComponentState) and
+       (PreviousFocus.Root <> nil) and
+       (PreviousFocus.Root.GetObject = FormToRestore) and
+       PreviousFocus.ParentedVisible and PreviousFocus.Enabled and
+       PreviousFocus.CanFocus then
+      PreviousFocus.SetFocus
+    else if (AReason <> upcrOwnerDestroyed) and (AnchorToFocus <> nil) and
        not (csDestroying in AnchorToFocus.ComponentState) and
        AnchorToFocus.ParentedVisible and AnchorToFocus.Enabled and
        AnchorToFocus.CanFocus then
@@ -616,8 +640,9 @@ begin
   FShadow := nil;
   if OverlayToFree = nil then
     Exit;
-  OverlayToFree.Parent := nil;
-  OverlayToFree.Free;
+  // Outside-click closure runs inside this overlay's MouseDown dispatch.
+  // FMX still uses the sender after the callback; defer destruction via its pool.
+  OverlayToFree.Release;
 end;
 
 function TUniPopupHost.DesiredPopupSize: TSizeF;
@@ -1095,7 +1120,12 @@ begin
   if FContent <> nil then
     FContent.FreeNotification(Self);
   if FForm <> nil then
+  begin
     FForm.FreeNotification(Self);
+    // FMX frees visual children before TComponent notifications. Close while
+    // the form is still intact so externally owned popup content can detach.
+    FForm.AddFreeNotify(Self);
+  end;
   if FOriginalParent is TComponent then
     TComponent(FOriginalParent).FreeNotification(Self);
   if FPreviousFocused <> nil then
@@ -1109,11 +1139,20 @@ begin
   if FContent <> nil then
     FContent.RemoveFreeNotification(Self);
   if FForm <> nil then
+  begin
+    FForm.RemoveFreeNotify(Self);
     FForm.RemoveFreeNotification(Self);
+  end;
   if FOriginalParent is TComponent then
     TComponent(FOriginalParent).RemoveFreeNotification(Self);
   if FPreviousFocused <> nil then
     FPreviousFocused.RemoveFreeNotification(Self);
+end;
+
+procedure TUniPopupHost.FmxObjectRemoving(AObject: TObject);
+begin
+  if (AObject = FForm) and not FClosing then
+    InternalClose(upcrOwnerDestroyed);
 end;
 
 procedure TUniPopupHost.Notification(AComponent: TComponent;

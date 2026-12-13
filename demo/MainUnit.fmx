@@ -368,6 +368,43 @@
           TextSettings.Trimming = None
         end
       end
+      object FiltersHost: TLayout
+        Align = Top
+        Size.Width = 1020.000000000000000000
+        Size.Height = 46.000000000000000000
+        Size.PlatformDefault = False
+        Padding.Left = 8
+        Padding.Top = 8
+        Padding.Right = 8
+        Padding.Bottom = 8
+        object ResetRulesButton: TButton
+          Align = Right
+          Position.X = 880
+          Size.Width = 120
+          Size.Height = 30
+          Size.PlatformDefault = False
+          Margins.Left = 6
+          Visible = False
+          Text = 'Reset color rules'
+          OnClick = ResetRules
+        end
+        object RulesButton: TButton
+          Align = Right
+          Size.Width = 120
+          Size.Height = 30
+          Size.PlatformDefault = False
+          Margins.Left = 6
+          Text = 'Color rules'
+          OnClick = ToggleRules
+        end
+      end
+      object RulesHost: THorzScrollBox
+        Align = Bottom
+        Size.Width = 1020
+        Size.Height = 316
+        Size.PlatformDefault = False
+        Visible = False
+      end
       object UniListView1: TUniListView
         Align = Client
         ClipChildren = True

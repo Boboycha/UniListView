@@ -169,6 +169,7 @@ type
     FUpdateCount: Integer;
     FHeaderResizeColumn: Integer;
     FHeaderResizeStartWidth: Single;
+    FAllowColumnReorder: Boolean;
     FHeaderDragColumn: Integer;
     FHeaderDropColumn: Integer;
     FHeaderDragActive: Boolean;
@@ -520,9 +521,8 @@ type
       AColumn: TUniListColumn): string;
     procedure ResolveColorRules(AItem: TUniListItem; const AColumnName: string;
       var ABackgroundColor, ATextColor: TAlphaColor;
-      var AUseBackgroundColor, AUseTextColor: Boolean);
-    procedure ResolveThemeRuleColors(const ARule: TUniColorRule;
-      out ABackgroundColor, ATextColor: TAlphaColor);
+      var AUseBackgroundColor, AUseTextColor: Boolean;
+      AScope: TUniColorRuleScope = ucrsRow);
     function MeasureCardHeight(const AIndex: Integer): Single;
     function MeasureAutoTitleCardWidth: Single;
     function CardChromeWidth: Single;
@@ -534,6 +534,14 @@ type
     function ItemTitle(AItem: TUniListItem): string; overload;
     function ItemTitle(AItem: TUniListItem;
       ATitleColumn: TUniListColumn): string; overload;
+    procedure DrawCardBorder(const Canvas: IUniCanvas; Item: TUniListItem;
+      const Bounds: TRectF; const Paint: IUniPaint);
+    procedure DrawCardIcon(const Canvas: IUniCanvas; Item: TUniListItem;
+      const Box: TRectF; const Paint: IUniPaint);
+    function CardBackground(Index: Integer; HasRule: Boolean; RuleColor: TAlphaColor): TAlphaColor;
+    function HighlightBackground(Level: TUniHighlightLevel; var Color: TAlphaColor): Boolean;
+    function FieldBackground(Item: TUniListItem; Column: TUniListColumn;
+      var Color: TAlphaColor): Boolean;
     function CardTitleColumn: TUniListColumn;
     function MeasureWidestTitleWord(const ATitle: string;
       const AFont: IUniFont): Single;
@@ -636,6 +644,10 @@ type
     procedure FindNext;
     procedure FindPrevious;
     procedure ClearSearch;
+    function CardFieldColumn(Part: TUniTextPart): TUniListColumn;
+    procedure ResolveThemeRuleColors(const ATone: TUniColorRuleThemeTone;
+      out ABackgroundColor, ATextColor: TAlphaColor);
+    function RowHighlightLevel(Item: TUniListItem): TUniHighlightLevel;
     function NavigationItemCount: Integer;
     function NavigationItemIndex(const ADisplayIndex: Integer): Integer;
     function NavigationIndexOfItem(const AItemIndex: Integer): Integer;
@@ -694,6 +706,7 @@ type
     property ActionVisibility: TUniActionVisibility read FActionVisibility
       write SetActionVisibility default uavAlways;
     property CardTemplate: TUniCardTemplate read FCardTemplate write SetCardTemplate;
+    property AllowColumnReorder: Boolean read FAllowColumnReorder write FAllowColumnReorder default True;
     property ListHeaderHeight: Single read FListHeaderHeight write FListHeaderHeight;
     property ListRowHeight: Single read FListRowHeight write SetListRowHeight;
     property ListAutoRowHeight: Boolean read FListAutoRowHeight
@@ -1050,6 +1063,7 @@ begin
   FApplyingSort := False;
   FUpdateCount := 0;
   FHeaderResizeColumn := -1;
+  FAllowColumnReorder := True;
   FHeaderDragColumn := -1;
   FHeaderDropColumn := -1;
   FColumnChooserVisible := False;
@@ -1642,6 +1656,41 @@ begin
     Column := FColumns[ColumnIndex];
     if Column.VisibleInCards and (Column.CardRole = ucrTitle) then
       Exit(Column);
+  end;
+end;
+
+function TUniListView.CardFieldColumn(Part: TUniTextPart): TUniListColumn;
+var
+  Name: string;
+  AliasIndex: Integer;
+begin
+  Result := nil;
+  case Part of
+    utpTitle:
+      begin
+        Result := CardTitleColumn;
+        if Result <> nil then Exit;
+        Name := FCardTemplate.TitleField;
+      end;
+    utpText: Name := FCardTemplate.TextField;
+    utpDetail: Name := FCardTemplate.DetailField;
+  else Exit;
+  end;
+  if Name = '' then Exit;
+  // Only the designer synthesizes aliases for the first three visible fields.
+  AliasIndex := Ord(Part) - Ord(utpTitle);
+  for var I := 0 to FColumns.Count-1 do
+  begin
+    var Col := FColumns[I];
+    if SameText(Col.FieldName,Name) then
+    begin
+      if Col.VisibleInCards and (Col.CardRole <> ucrHidden) then Exit(Col);
+      Exit(nil);
+    end;
+    if not FDesignPreviewActive or not Col.VisibleInCards or
+      (Col.CardRole = ucrHidden) then Continue;
+    if AliasIndex = 0 then Result := Col;
+    Dec(AliasIndex);
   end;
 end;
 
@@ -3372,7 +3421,7 @@ begin
     Advance(ItemDetail(Item), utpDetail);
 end;
 
-procedure TUniListView.ResolveThemeRuleColors(const ARule: TUniColorRule;
+procedure TUniListView.ResolveThemeRuleColors(const ATone: TUniColorRuleThemeTone;
   out ABackgroundColor, ATextColor: TAlphaColor);
 const
   ACCENT_FALLBACK_COLOR: TAlphaColor = $FF5B8DEF;
@@ -3385,7 +3434,7 @@ const
 var
   ToneColor: TAlphaColor;
 begin
-  case ARule.ThemeTone of
+  case ATone of
     ucrttSuccess: ToneColor := SUCCESS_COLOR;
     ucrttWarning: ToneColor := WARNING_COLOR;
     ucrttDanger: ToneColor := DANGER_COLOR;
@@ -3402,11 +3451,11 @@ end;
 
 procedure TUniListView.ResolveColorRules(AItem: TUniListItem;
   const AColumnName: string; var ABackgroundColor, ATextColor: TAlphaColor;
-  var AUseBackgroundColor, AUseTextColor: Boolean);
+  var AUseBackgroundColor, AUseTextColor: Boolean;
+  AScope: TUniColorRuleScope);
 var
   RuleIndex: Integer;
   Rule: TUniColorRule;
-  ColumnMatches: Boolean;
   ThemeBackground, ThemeText: TAlphaColor;
 begin
   AUseBackgroundColor := False;
@@ -3417,18 +3466,16 @@ begin
   for RuleIndex := 0 to FColorRules.Count - 1 do
   begin
     Rule := FColorRules[RuleIndex];
-    if not Rule.Matches(AItem) then
-      Continue;
-
-    ColumnMatches := Rule.Scope = ucrsRow;
-    if Rule.Scope = ucrsCell then
-      ColumnMatches := (Trim(Rule.TargetColumn) = '') or
-        SameText(Rule.TargetColumn, AColumnName);
-    if not ColumnMatches then
-      Continue;
+    if Rule.Scope <> AScope then Continue;
+    if (AScope = ucrsCell) and (Rule.TargetColumn.Trim <> '') and
+      not SameText(Rule.TargetColumn,AColumnName) then Continue;
+    if not Rule.Matches(AItem) then Continue;
 
     if Rule.UseThemeColors then
-      ResolveThemeRuleColors(Rule, ThemeBackground, ThemeText)
+    begin
+      ResolveThemeRuleColors(Rule.ThemeTone, ThemeBackground, ThemeText);
+      if AScope = ucrsCardBorder then ThemeBackground := ThemeText;
+    end
     else
     begin
       ThemeBackground := Rule.BackgroundColor;
@@ -3448,16 +3495,73 @@ begin
   end;
 end;
 
+function TUniListView.CardBackground(Index: Integer; HasRule: Boolean; RuleColor: TAlphaColor): TAlphaColor;
+begin
+  if Index = FSelectedIndex then Exit(FCardSelectedColor);
+  if FHotHit.ItemIndex = Index then Exit(FCardHotColor);
+  Result := FCardColor;
+  if HighlightBackground(RowHighlightLevel(FItems[Index]),Result) then Exit;
+  if HasRule then Exit(UniBlendColor(FCardColor,RuleColor or $FF000000,(RuleColor shr 24)/255));
+  if CardTreeActive and CardTreeItemVisualParent(Index) then
+    Result := FCardTreeParentBackgroundColor;
+end;
+
+procedure TUniListView.DrawCardBorder(const Canvas: IUniCanvas; Item: TUniListItem;
+  const Bounds: TRectF; const Paint: IUniPaint);
+var
+  Color, Unused: TAlphaColor;
+  HasBorder, HasText: Boolean;
+begin
+  if FColorRules.Count = 0 then Exit;
+  ResolveColorRules(Item,'',Color,Unused,HasBorder,HasText,ucrsCardBorder);
+  if not HasBorder then Exit;
+  var Frame := Bounds;
+  Frame.Inflate(-1.5,-1.5);
+  var Radius := Max(0.0,FCornerRadius-1.5);
+  Paint.Style := TUniPaintStyle.Stroke;
+  Paint.StrokeWidth := 2;
+  Paint.Color := Color;
+  Canvas.DrawRoundRect(Frame,Radius,Radius,Paint);
+  Paint.Style := TUniPaintStyle.Fill;
+end;
+
+procedure TUniListView.DrawCardIcon(const Canvas: IUniCanvas; Item: TUniListItem;
+  const Box: TRectF; const Paint: IUniPaint);
+var
+  Background, Glyph: TAlphaColor;
+  HasBackground, HasGlyph: Boolean;
+begin
+  var Timer := TUniPerfScope.Start(upcDrawCardIcon);
+  try
+    Background := (FAccentColor and $00FFFFFF) or $12000000;
+    Glyph := ResolveIconColor(FAccentColor);
+    ResolveColorRules(Item,'',Background,Glyph,HasBackground,HasGlyph,ucrsCardIcon);
+    Paint.Style := TUniPaintStyle.Fill;
+    Paint.Color := Background;
+    Canvas.DrawRoundRect(Box,8,8,Paint);
+    var Half := FCardTemplate.IconSize * 0.5;
+    var Center := Box.CenterPoint;
+    var IconRect := RectF(Center.X-Half, Center.Y-Half, Center.X+Half, Center.Y+Half);
+    DrawVectorIcon(Canvas,ItemIcon(Item),IconRect,Glyph,1.7);
+    var Secondary := ItemSecondaryIcon(Item);
+    if Secondary <> uviNone then
+    begin
+      Half := FCardTemplate.IconSize * 0.32;
+      IconRect := RectF(Center.X-Half,Box.Bottom+4,Center.X+Half,Box.Bottom+4+2*Half);
+      DrawVectorIcon(Canvas,Secondary,IconRect,ResolveIconColor(FAccentColor),1.4);
+    end;
+  finally
+    Timer.Stop;
+  end;
+end;
+
 procedure TUniListView.DrawFullWidthCard(const ACanvas: IUniCanvas;
   const AItemIndex: Integer; const R: TRectF);
-const
-  RULE_INDICATOR_WIDTH = 4.0;
-  RULE_INDICATOR_INSET = 8.0;
 var
   ActionIndex: Integer;
   ActionX, TextX, TextY, TextRight, TrailingLeft, TrailingRight,
     TrailingWidth: Single;
-  ActionRect, BlockRect, CheckRect, IconBox, IconRect, IndicatorRect: TRectF;
+  ActionRect, BlockRect, CheckRect, IconBox, IconRect: TRectF;
   BackgroundColor, CardTextColor, IconColor, RuleBackground,
     RuleText: TAlphaColor;
   CheckState: TUniCheckState;
@@ -3466,8 +3570,7 @@ var
   DetailValue, SubtitleValue, TitleValue, TrailingValue: string;
   Font: IUniFont;
   Item: TUniListItem;
-  SecondaryIcon: TUniVectorIcon;
-  IsHot, IsPressed, UseRuleBackground, UseRuleText,
+  UsesRoles, IsHot, IsPressed, UseRuleBackground, UseRuleText,
     UseText: Boolean;
   Paint: IUniPaint;
 
@@ -3476,43 +3579,91 @@ var
   procedure ResolveBlockColors(AColumn: TUniListColumn;
     const ADefaultTextColor: TAlphaColor; out ABlockTextColor,
     ABlockBackgroundColor: TAlphaColor; out AUseBlockBackground: Boolean);
-  var
-    CellBackground, CellText: TAlphaColor;
-    ColumnName: string;
-    RuleIndex: Integer;
-    Rule: TUniColorRule;
   begin
-    ABlockTextColor := ADefaultTextColor;
+    if UseRuleText then ABlockTextColor := RuleText else ABlockTextColor := ADefaultTextColor;
     ABlockBackgroundColor := FCardColor;
     AUseBlockBackground := False;
-    if AColumn <> nil then
-      ColumnName := AColumn.FieldName
-    else
-      ColumnName := '';
-    ResolveColorRules(Item, ColumnName, ABlockBackgroundColor,
-      ABlockTextColor, AUseBlockBackground, UseText);
-    { Row rules are represented by the card indicator. A background behind an
-      individual text block is valid only for an explicitly matching cell rule. }
-    AUseBlockBackground := False;
-    if AColumn <> nil then
-      for RuleIndex := 0 to FColorRules.Count - 1 do
+    if AColumn = nil then Exit;
+    ResolveColorRules(Item, AColumn.FieldName, ABlockBackgroundColor,
+      ABlockTextColor, AUseBlockBackground, UseText, ucrsCell);
+    if FieldBackground(Item,AColumn,ABlockBackgroundColor) then
+      AUseBlockBackground := True;
+  end;
+
+  // Subtitle and detail can contain several fields separated by " · ".
+  // Match visible characters across wrapped lines, ignoring collapsed spaces.
+  function DrawFieldSpans(First: TUniListColumn; const Layout: TUniTextLayout;
+    const X, Y, MaxWidth, Size: Single; DefaultText: TAlphaColor): Boolean;
+  var
+    Line, PosInLine: Integer;
+    LeftEdge, RightEdge: Single;
+    Shade, Ink: TAlphaColor;
+    function Advance(Count: Integer; Fill: Boolean): Boolean;
+    begin
+      while (Count > 0) and (Line < Length(Layout.Lines)) do
       begin
-        Rule := FColorRules[RuleIndex];
-        if (Rule.Scope = ucrsCell) and Rule.UseBackgroundColor and
-           Rule.Matches(Item) and
-           ((Trim(Rule.TargetColumn) = '') or
-            SameText(Rule.TargetColumn, ColumnName)) then
+        var S := Layout.Lines[Line];
+        var Start := PosInLine;
+        while (PosInLine <= Length(S)) and (Count > 0) do
         begin
-          if Rule.UseThemeColors then
-            ResolveThemeRuleColors(Rule, CellBackground, CellText)
-          else
-            CellBackground := Rule.BackgroundColor;
-          ABlockBackgroundColor := CellBackground;
-          AUseBlockBackground := True;
+          if S[PosInLine] > ' ' then Dec(Count);
+          Inc(PosInLine);
+        end;
+        if PosInLine > Start then
+        begin
+          LeftEdge := X + Font.MeasureText(Copy(S,1,Start-1));
+          RightEdge := X + Min(MaxWidth,Font.MeasureText(Copy(S,1,PosInLine-1)));
+          if Fill and (RightEdge > LeftEdge) then
+          begin
+            Paint.Color := Shade;
+            ACanvas.DrawRoundRect(RectF(LeftEdge,Y+Line*Layout.LineHeight,
+              RightEdge,Y+(Line+1)*Layout.LineHeight),3,3,Paint);
+          end;
+          var Segment := Copy(S,Start,PosInLine-Start);
+          var Baseline := Y+Size+Line*Layout.LineHeight;
+          DrawSearchHighlights(ACanvas,AItemIndex,Segment,LeftEdge,Baseline,Size);
+          Paint.Color := Ink;
+          ACanvas.DrawSimpleText(Segment,LeftEdge,Baseline,Font,Paint);
+        end;
+        if PosInLine > Length(S) then
+        begin
+          Inc(Line);
+          PosInLine := 1;
         end;
       end;
-    if not UseText then
-      ABlockTextColor := ADefaultTextColor;
+      Result := Line < Length(Layout.Lines);
+    end;
+  begin
+    Result := False;
+    if (First = nil) or not (First.CardRole in [ucrSubtitle,ucrDetail]) then Exit;
+    for var I := First.Index+1 to FColumns.Count-1 do
+      if FColumns[I].VisibleInCards and (FColumns[I].CardRole=First.CardRole) and
+        (ColumnDisplayText(Item,FColumns[I]) <> '') then
+      begin
+        Result := True;
+        Break;
+      end;
+    if not Result then Exit;
+    Line := 0;
+    PosInLine := 1;
+    for var I := First.Index to FColumns.Count-1 do
+    begin
+      var Col := FColumns[I];
+      if not Col.VisibleInCards or (Col.CardRole <> First.CardRole) then Continue;
+      var Value := ColumnDisplayText(Item,Col);
+      if Value = '' then Continue;
+      Ink := DefaultText;
+      if UseRuleText then Ink := RuleText;
+      if (Col <> First) and not Advance(1,False) then Break;
+      if (Col.CardRole = ucrDetail) and (Col.Caption <> '') then
+        Value := Col.Caption + ': ' + Value;
+      var Count := 0;
+      for var Ch in Value do
+        if Ch > ' ' then Inc(Count);
+      var Fill: Boolean;
+      ResolveBlockColors(Col,DefaultText,Ink,Shade,Fill);
+      if not Advance(Count,Fill) then Break;
+    end;
   end;
 
   procedure DrawBlock(const AText: string; const ALayout: TUniTextLayout;
@@ -3532,15 +3683,16 @@ var
     BlockRect := RectF(AX, AY, AX + AWidth, AY + ALayout.Height);
     if Editing and (FEditItem = Item) and
        FCellEditor.BoundsRect.IntersectsWith(BlockRect) then Exit;
+    Font := CreateTextFont(AFontSize);
+    Paint.Style := TUniPaintStyle.Fill;
+    if UsesRoles and DrawFieldSpans(AColumn,ALayout,AX,AY,AWidth,AFontSize,ADefaultColor) then Exit;
     if UseBlockBackground then
     begin
-      Paint.Style := TUniPaintStyle.Fill;
       Paint.Color := BlockBackground;
       ACanvas.DrawRoundRect(BlockRect, 4, 4, Paint);
     end;
     Paint.Style := TUniPaintStyle.Fill;
     Paint.Color := BlockText;
-    Font := CreateTextFont(AFontSize);
     for LocalLineIndex := 0 to High(ALayout.Lines) do
     begin
       if ARightAligned then
@@ -3565,6 +3717,13 @@ begin
   FullWidthValues(Item, TitleValue, SubtitleValue, DetailValue, TrailingValue,
     TitleColumn, SubtitleColumn, DetailColumn, TrailingColumn);
 
+  UsesRoles := FullWidthUsesRoles;
+  if not UsesRoles then
+  begin
+    TitleColumn := CardFieldColumn(utpTitle);
+    SubtitleColumn := CardFieldColumn(utpText);
+    DetailColumn := CardFieldColumn(utpDetail);
+  end;
   RuleBackground := FCardColor;
   RuleText := FTextColor;
   ResolveColorRules(Item, '', RuleBackground, RuleText,
@@ -3573,30 +3732,13 @@ begin
     CardTextColor := RuleText
   else
     CardTextColor := FTextColor;
-  if AItemIndex = FSelectedIndex then
-    BackgroundColor := FCardSelectedColor
-  else if FHotHit.ItemIndex = AItemIndex then
-    BackgroundColor := FCardHotColor
-  else if CardTreeActive and CardTreeItemVisualParent(AItemIndex) then
-    BackgroundColor := FCardTreeParentBackgroundColor
-  else
-    BackgroundColor := FCardColor;
-
+  BackgroundColor := CardBackground(AItemIndex,UseRuleBackground,RuleBackground);
   Paint := TUniPaintFactory.Create;
   Paint.AntiAlias := True;
   Paint.Style := TUniPaintStyle.Fill;
   Paint.Color := BackgroundColor;
   ACanvas.DrawRoundRect(R, FCornerRadius, FCornerRadius, Paint);
-  if UseRuleBackground then
-  begin
-    Paint.Color := RuleBackground;
-    IndicatorRect := RectF(R.Left + RULE_INDICATOR_INSET,
-      R.Top + RULE_INDICATOR_INSET,
-      R.Left + RULE_INDICATOR_INSET + RULE_INDICATOR_WIDTH,
-      R.Bottom - RULE_INDICATOR_INSET);
-    ACanvas.DrawRoundRect(IndicatorRect, RULE_INDICATOR_WIDTH * 0.5,
-      RULE_INDICATOR_WIDTH * 0.5, Paint);
-  end;
+  DrawCardBorder(ACanvas,Item,R,Paint);
   if AItemIndex = FSelectedIndex then
   begin
     Paint.Style := TUniPaintStyle.Stroke;
@@ -3623,28 +3765,7 @@ begin
     IconBox := RectF(TextX, R.Top + FULL_WIDTH_CARD_VERTICAL_PADDING,
       TextX + FCardTemplate.IconBoxSize,
       R.Top + FULL_WIDTH_CARD_VERTICAL_PADDING + FCardTemplate.IconBoxSize);
-    Paint.Style := TUniPaintStyle.Fill;
-    Paint.Color := (FAccentColor and $00FFFFFF) or $12000000;
-    BlockTimer := TUniPerfScope.Start(upcDrawCardIcon);
-    try
-      ACanvas.DrawRoundRect(IconBox, 8, 8, Paint);
-    IconRect := RectF(IconBox.CenterPoint.X - FCardTemplate.IconSize * 0.5,
-      IconBox.CenterPoint.Y - FCardTemplate.IconSize * 0.5,
-      IconBox.CenterPoint.X + FCardTemplate.IconSize * 0.5,
-      IconBox.CenterPoint.Y + FCardTemplate.IconSize * 0.5);
-      DrawVectorIcon(ACanvas, ItemIcon(Item), IconRect, ResolveIconColor(FAccentColor), 1.7);
-      SecondaryIcon := ItemSecondaryIcon(Item);
-      if SecondaryIcon <> uviNone then
-      begin
-        IconRect := RectF(IconBox.CenterPoint.X - FCardTemplate.IconSize * 0.32,
-          IconBox.Bottom + 4,
-          IconBox.CenterPoint.X + FCardTemplate.IconSize * 0.32,
-          IconBox.Bottom + 4 + FCardTemplate.IconSize * 0.64);
-        DrawVectorIcon(ACanvas, SecondaryIcon, IconRect, ResolveIconColor(FAccentColor), 1.4);
-      end;
-    finally
-      BlockTimer.Stop;
-    end;
+    DrawCardIcon(ACanvas,Item,IconBox,Paint);
     TextX := IconBox.Right + FULL_WIDTH_CARD_ICON_GAP;
   end;
 
@@ -3762,14 +3883,10 @@ end;
 
 procedure TUniListView.DrawCard(const ACanvas: IUniCanvas;
   const AIndex: Integer; const R: TRectF);
-const
-  RULE_INDICATOR_WIDTH = 4.0;
-  RULE_INDICATOR_INSET = 8.0;
 var
   Paint: IUniPaint;
   Font: IUniFont;
   Item: TUniListItem;
-  SecondaryIcon: TUniVectorIcon;
   Bg, IconColor, RuleBackground, RuleText, CardTextColor: TAlphaColor;
   UseRuleBackground, UseRuleText: Boolean;
   TextX, TextY, W: Single;
@@ -3800,6 +3917,20 @@ var
       TextY := TextY + L.Height + FCardTemplate.TextGap;
       Exit;
     end;
+    var FieldColor := Bg;
+    var FieldText := Color;
+    if UseRuleText then FieldText := RuleText;
+    var Col := CardFieldColumn(Part);
+    var HasFill := False;
+    var HasText: Boolean;
+    if Col <> nil then
+      ResolveColorRules(Item,Col.FieldName,FieldColor,FieldText,HasFill,HasText,ucrsCell);
+    if FieldBackground(Item,Col,FieldColor) or HasFill then
+    begin
+      Paint.Style := TUniPaintStyle.Fill;
+      Paint.Color := FieldColor;
+      ACanvas.DrawRoundRect(LR, 3, 3, Paint);
+    end;
     if (FSelectedTextHit.Kind = uchText) and
        (FSelectedTextHit.ItemIndex = AIndex) and
        (FSelectedTextHit.TextPart = Part) then
@@ -3809,7 +3940,7 @@ var
       ACanvas.DrawRoundRect(LR, 3, 3, Paint);
     end;
     Paint.Style := TUniPaintStyle.Fill;
-    Paint.Color := Color;
+    Paint.Color := FieldText;
     Font := CreateTextFont(FontSize);
     for LineIndex := 0 to High(L.Lines) do
     begin
@@ -3836,27 +3967,13 @@ begin
   ResolveColorRules(Item, '', RuleBackground, RuleText,
     UseRuleBackground, UseRuleText);
   if UseRuleText then CardTextColor := RuleText else CardTextColor := FTextColor;
-  if AIndex = FSelectedIndex then Bg := FCardSelectedColor
-  else if FHotHit.ItemIndex = AIndex then Bg := FCardHotColor
-  else if CardTreeActive and CardTreeItemVisualParent(AIndex) then
-    Bg := FCardTreeParentBackgroundColor
-  else Bg := FCardColor;
+  Bg := CardBackground(AIndex,UseRuleBackground,RuleBackground);
   Paint := TUniPaintFactory.Create;
   Paint.AntiAlias := True;
   Paint.Style := TUniPaintStyle.Fill;
   Paint.Color := Bg;
   ACanvas.DrawRoundRect(R, FCornerRadius, FCornerRadius, Paint);
-  if UseRuleBackground then
-  begin
-    Paint.Style := TUniPaintStyle.Fill;
-    Paint.Color := RuleBackground;
-    AR := RectF(R.Left + RULE_INDICATOR_INSET,
-      R.Top + RULE_INDICATOR_INSET,
-      R.Left + RULE_INDICATOR_INSET + RULE_INDICATOR_WIDTH,
-      R.Bottom - RULE_INDICATOR_INSET);
-    ACanvas.DrawRoundRect(AR, RULE_INDICATOR_WIDTH * 0.5,
-      RULE_INDICATOR_WIDTH * 0.5, Paint);
-  end;
+  DrawCardBorder(ACanvas,Item,R,Paint);
   if AIndex = FSelectedIndex then
   begin
     Paint.Style := TUniPaintStyle.Stroke;
@@ -3884,28 +4001,7 @@ begin
       R.Top + FCardTemplate.InnerPadding,
       TextX + FCardTemplate.IconBoxSize,
       R.Top + FCardTemplate.InnerPadding + FCardTemplate.IconBoxSize);
-    Paint.Style := TUniPaintStyle.Fill;
-    Paint.Color := (FAccentColor and $00FFFFFF) or $12000000;
-    BlockTimer := TUniPerfScope.Start(upcDrawCardIcon);
-    try
-      ACanvas.DrawRoundRect(IconBox, 8, 8, Paint);
-    IconRect := RectF(IconBox.CenterPoint.X - FCardTemplate.IconSize * 0.5,
-      IconBox.CenterPoint.Y - FCardTemplate.IconSize * 0.5,
-      IconBox.CenterPoint.X + FCardTemplate.IconSize * 0.5,
-      IconBox.CenterPoint.Y + FCardTemplate.IconSize * 0.5);
-      DrawVectorIcon(ACanvas, ItemIcon(Item), IconRect, ResolveIconColor(FAccentColor), 1.7);
-      SecondaryIcon := ItemSecondaryIcon(Item);
-      if SecondaryIcon <> uviNone then
-      begin
-        IconRect := RectF(IconBox.CenterPoint.X - FCardTemplate.IconSize * 0.32,
-          IconBox.Bottom + 4,
-          IconBox.CenterPoint.X + FCardTemplate.IconSize * 0.32,
-          IconBox.Bottom + 4 + FCardTemplate.IconSize * 0.64);
-        DrawVectorIcon(ACanvas, SecondaryIcon, IconRect, ResolveIconColor(FAccentColor), 1.4);
-      end;
-    finally
-      BlockTimer.Stop;
-    end;
+    DrawCardIcon(ACanvas,Item,IconBox,Paint);
     TextX := IconBox.Right + GRID_CARD_ICON_GAP;
   end;
   TextY := R.Top + FCardTemplate.InnerPadding;
@@ -4737,12 +4833,48 @@ begin
     end;
 end;
 
+function TUniListView.HighlightBackground(Level: TUniHighlightLevel;
+  var Color: TAlphaColor): Boolean;
+var UnusedText: TAlphaColor;
+begin
+  case Level of
+    uhlWarning: ResolveThemeRuleColors(ucrttWarning,Color,UnusedText);
+    uhlDanger: ResolveThemeRuleColors(ucrttDanger,Color,UnusedText);
+  else Exit(False);
+  end;
+  Result := True;
+end;
+
+function TUniListView.FieldBackground(Item: TUniListItem;
+  Column: TUniListColumn; var Color: TAlphaColor): Boolean;
+begin
+  Result := (Column <> nil) and not Column.Highlight.WholeRow and
+    HighlightBackground(Column.HighlightLevel(Item),Color);
+end;
+
+function TUniListView.RowHighlightLevel(Item: TUniListItem): TUniHighlightLevel;
+var I: Integer; Level: TUniHighlightLevel;
+begin
+  Result := uhlNone;
+  for I := 0 to FColumns.Count-1 do
+    if FColumns[I].Highlight.WholeRow and
+       (((FViewMode = uvmList) and FColumns[I].Visible) or
+        ((FViewMode = uvmCards) and FColumns[I].VisibleInCards and
+         (FColumns[I].CardRole <> ucrHidden))) then
+    begin
+      Level := FColumns[I].HighlightLevel(Item);
+      if Level > Result then Result := Level;
+      if Result = uhlDanger then Break;
+    end;
+end;
+
 procedure TUniListView.DrawListRow(const ACanvas: IUniCanvas;
   const AIndex: Integer; const R: TRectF);
 const
   TREE_TOGGLE_STROKE_WIDTH = 1.8;
   TREE_TOGGLE_INSET = 5.0;
 var
+  RowLevel: TUniHighlightLevel;
   Paint: IUniPaint;
   Font: IUniFont;
   ColumnIndex, DrawPass, ItemIndex: Integer;
@@ -4767,6 +4899,10 @@ begin
   RowText := FTextColor;
   ResolveColorRules(FItems[ItemIndex], '', RowBackground, RowText,
     UseRowBackground, UseRowText);
+  if UseRowBackground then
+    RowBackground := UniBlendColor(FCardColor,RowBackground or $FF000000,(RowBackground shr 24)/255);
+  RowLevel := RowHighlightLevel(FItems[ItemIndex]);
+  if HighlightBackground(RowLevel,RowBackground) then UseRowBackground := True;
   Paint := TUniPaintFactory.Create;
   Paint.AntiAlias := True;
   Paint.Style := TUniPaintStyle.Fill;
@@ -4826,7 +4962,10 @@ begin
         CellBackground := RowBackground;
         if UseRowText then CellText := RowText else CellText := FTextColor;
         ResolveColorRules(FItems[ItemIndex], FColumns[ColumnIndex].FieldName,
-          CellBackground, CellText, UseCellBackground, UseCellText);
+          CellBackground, CellText, UseCellBackground, UseCellText, ucrsCell);
+        // A row supplies the fallback background for cells without their own rule.
+        if FieldBackground(FItems[ItemIndex],FColumns[ColumnIndex],CellBackground) then
+          UseCellBackground := True;
         Paint.Style := TUniPaintStyle.Fill;
         if ItemIndex = FSelectedIndex then
           Paint.Color := FCardSelectedColor
@@ -5535,7 +5674,7 @@ begin
   FHeaderDragColumn := -1;
   FHeaderDropColumn := -1;
   FHeaderDragActive := False;
-  if FPressedHit.Kind = uchHeader then
+  if FAllowColumnReorder and (FPressedHit.Kind = uchHeader) then
     FHeaderDragColumn := FPressedHit.ActionIndex;
   FPanning := False;
   FSelectingText := FPressedHit.Kind = uchText;
@@ -6801,6 +6940,7 @@ begin
   Root := TJSONObject.Create;
   try
     Root.AddPair('version', TJSONNumber.Create(6));
+    Root.AddPair('colorRules',FColorRules.ToJSON);
     Root.AddPair('viewMode', TJSONNumber.Create(Ord(FViewMode)));
     if FCardLayout = uclFullWidth then
       CardLayoutText := 'fullWidth'
@@ -6893,6 +7033,8 @@ begin
       ColumnObject.AddPair('filterOperator',
         TJSONNumber.Create(Ord(Column.FilterOperator)));
       ColumnObject.AddPair('filterValue', Column.FilterValue);
+      Column.Highlight.WriteTo(ColumnObject);
+      ColumnObject.AddPair('highlightField',Column.HighlightField);
       ColumnObject.AddPair('wrapText', TJSONBool.Create(Column.WrapText));
       ColumnObject.AddPair('maxLines', TJSONNumber.Create(Column.MaxLines));
       ColumnsArray.AddElement(ColumnObject);
@@ -6926,6 +7068,8 @@ begin
   if Root = nil then
     raise EConvertError.Create('Invalid UniListView layout JSON');
   try
+    if Root.GetValue('colorRules') <> nil then
+      FColorRules.LoadJSON(Root.GetValue('colorRules') as TJSONArray);
     ThemeNameValue := Root.GetValue<string>('themeName', '');
     if ThemeNameValue <> '' then
       SetThemeName(ThemeNameValue);
@@ -7076,7 +7220,19 @@ begin
             Column.FilterOperator := TUniFilterOperator(FilterOperatorValue);
           FilterValueText := ColumnObject.GetValue<string>('filterValue',
             Column.FilterValue);
+          var FilterNumber: Double;
+          if (Column.DataType in [ucdtInteger,ucdtFloat]) and
+            TUniHighlight.TryNumber(FilterValueText,FilterNumber) and
+            (FilterValueText.Contains('.') or FilterValueText.Contains(',')) then
+            FilterValueText := FloatToStr(FilterNumber);
           Column.FilterValue := FilterValueText;
+          if ColumnObject.GetValue('warn') <> nil then
+          begin
+            var Highlight := TUniHighlight.ReadFrom(ColumnObject);
+            Highlight.Validate(Column.Caption);
+            Column.Highlight := Highlight;
+            Column.HighlightField := ColumnObject.GetValue<string>('highlightField','');
+          end;
           if ColumnObject.TryGetValue<Boolean>('wrapText', WrapTextValue) then
             Column.WrapText := WrapTextValue;
           if ColumnObject.TryGetValue<Integer>('maxLines', MaxLinesValue) then

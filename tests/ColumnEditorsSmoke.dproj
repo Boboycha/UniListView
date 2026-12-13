@@ -1,0 +1,18 @@
+﻿<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <ProjectGuid>{79A30F0A-9FF7-4184-8BF9-1F4E8865A492}</ProjectGuid>
+    <MainSource>ColumnEditorsSmoke.dpr</MainSource>
+    <Base>true</Base>
+    <Config>Debug</Config>
+    <Platform>Win64</Platform>
+    <AppType>Application</AppType>
+    <FrameworkType>FMX</FrameworkType>
+    <ProjectVersion>20.5</ProjectVersion>
+    <DCC_Namespace>System;Xml;Data;FMX;Winapi</DCC_Namespace>
+    <DCC_UnitSearchPath>..\src</DCC_UnitSearchPath>
+    <DCC_ExeOutput>..\bin\$(Platform)</DCC_ExeOutput>
+    <DCC_DcuOutput>..\dcu\$(Platform)</DCC_DcuOutput>
+  </PropertyGroup>
+  <ItemGroup><DelphiCompile Include="$(MainSource)"><MainSource>MainSource</MainSource></DelphiCompile></ItemGroup>
+  <Import Project="$(BDS)\Bin\CodeGear.Delphi.Targets" />
+</Project>

@@ -216,6 +216,8 @@
         <DCCReference Include="..\src\UniList.Rules.pas"/>
         <DCCReference Include="..\src\UniList.Search.pas"/>
         <DCCReference Include="..\src\UniList.Control.pas"/>
+        <DCCReference Include="..\src\UniList.Editors.pas"/>
+        <DCCReference Include="..\src\UniList.RuleEditor.pas"/>
         <DCCReference Include="..\src\UniList.Popup.pas"/>
         <DCCReference Include="..\src\UniList.DropDown.pas"/>
         <DCCReference Include="..\src\UniList.Lookup.pas"/>

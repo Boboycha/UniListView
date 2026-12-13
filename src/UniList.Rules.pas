@@ -3,7 +3,7 @@
 interface
 
 uses
-  System.SysUtils, System.Classes, System.UITypes, System.Math, System.StrUtils,
+  System.SysUtils, System.Classes, System.UITypes, System.Math, System.StrUtils, System.JSON,
   UniList.Items;
 
 type
@@ -19,12 +19,15 @@ type
     ucroLess,
     ucroLessOrEqual,
     ucroIsEmpty,
-    ucroIsNotEmpty
+    ucroIsNotEmpty,
+    ucroTextEqual
   );
 
   TUniColorRuleScope = (
     ucrsRow,
-    ucrsCell
+    ucrsCell,
+    ucrsCardIcon,
+    ucrsCardBorder
   );
 
   TUniColorRuleThemeTone = (
@@ -64,6 +67,7 @@ type
     procedure SetThemeTone(const Value: TUniColorRuleThemeTone);
   public
     constructor Create(Collection: TCollection); override;
+    procedure Assign(Source: TPersistent); override;
     function Matches(const AItem: TUniListItem): Boolean;
   published
     property Enabled: Boolean read FEnabled write SetEnabled default True;
@@ -97,12 +101,38 @@ type
   public
     constructor Create(AOwner: TPersistent);
     function Add: TUniColorRule;
+    function ToJSON: TJSONArray;
+    procedure LoadJSON(Rules: TJSONArray);
     property Items[const Index: Integer]: TUniColorRule read GetItem
       write SetItem; default;
     property OnChanged: TNotifyEvent read FOnChanged write FOnChanged;
   end;
 
 implementation
+
+uses UniList.Columns;
+
+procedure TUniColorRule.Assign(Source: TPersistent);
+begin
+  if Source is TUniColorRule then
+  begin
+    FEnabled := TUniColorRule(Source).FEnabled;
+    FFieldName := TUniColorRule(Source).FFieldName;
+    FOperator := TUniColorRule(Source).FOperator;
+    FValue := TUniColorRule(Source).FValue;
+    FScope := TUniColorRule(Source).FScope;
+    FTargetColumn := TUniColorRule(Source).FTargetColumn;
+    FUseBackgroundColor := TUniColorRule(Source).FUseBackgroundColor;
+    FBackgroundColor := TUniColorRule(Source).FBackgroundColor;
+    FUseTextColor := TUniColorRule(Source).FUseTextColor;
+    FTextColor := TUniColorRule(Source).FTextColor;
+    FUseThemeColors := TUniColorRule(Source).FUseThemeColors;
+    FThemeTone := TUniColorRule(Source).FThemeTone;
+    Changed;
+  end
+  else
+    inherited;
+end;
 
 constructor TUniColorRule.Create(Collection: TCollection);
 begin
@@ -220,10 +250,12 @@ begin
 
   ActualText := AItem.FieldAsString(FFieldName, '');
   ExpectedText := FValue;
-  ActualIsNumber := TryStrToFloat(ActualText, ActualNumber);
-  ExpectedIsNumber := TryStrToFloat(ExpectedText, ExpectedNumber);
+  ActualIsNumber := TUniHighlight.TryNumber(ActualText,ActualNumber);
+  ExpectedIsNumber := TUniHighlight.TryNumber(ExpectedText,ExpectedNumber);
 
   case FOperator of
+    ucroTextEqual:
+      Result := ActualText.Trim.ToUpperInvariant = ExpectedText.Trim.ToUpperInvariant;
     ucroEqual:
       if ActualIsNumber and ExpectedIsNumber then
         Result := SameValue(ActualNumber, ExpectedNumber)
@@ -259,6 +291,70 @@ begin
     ucroIsNotEmpty:
       Result := Trim(ActualText) <> '';
   end;
+end;
+
+function TUniColorRules.ToJSON: TJSONArray;
+begin
+  Result := TJSONArray.Create;
+  try
+    for var I := 0 to Count-1 do
+    begin
+      var R := Items[I];
+      var Obj := TJSONObject.Create;
+      Result.AddElement(Obj);
+      Obj.AddPair('enabled',TJSONBool.Create(R.Enabled));
+      Obj.AddPair('field',R.FieldName);
+      Obj.AddPair('op',TJSONNumber.Create(Ord(R.Operator)));
+      Obj.AddPair('value',R.Value);
+      Obj.AddPair('scope',TJSONNumber.Create(Ord(R.Scope)));
+      Obj.AddPair('target',R.TargetColumn);
+      Obj.AddPair('useBackground',TJSONBool.Create(R.UseBackgroundColor));
+      Obj.AddPair('background',IntToHex(R.BackgroundColor,8));
+      Obj.AddPair('useText',TJSONBool.Create(R.UseTextColor));
+      Obj.AddPair('text',IntToHex(R.TextColor,8));
+      Obj.AddPair('theme',TJSONBool.Create(R.UseThemeColors));
+      Obj.AddPair('tone',TJSONNumber.Create(Ord(R.ThemeTone)));
+    end;
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+procedure TUniColorRules.LoadJSON(Rules: TJSONArray);
+  function EnumIndex(Obj: TJSONObject; const Key: string; Last: Integer): Integer;
+  begin
+    Result := Obj.GetValue<Integer>(Key);
+    if (Result < 0) or (Result > Last) then
+      raise EConvertError.Create('Invalid color rule '+Key);
+  end;
+  function Color(const Value: string): TAlphaColor;
+  begin
+    if Length(Value) <> 8 then raise EConvertError.Create('Expected AARRGGBB');
+    Result := TAlphaColor(StrToUInt64('$'+Value));
+  end;
+begin
+  var Draft := TUniColorRules.Create(nil);
+  try
+    for var Entry in Rules do
+    begin
+      var Obj := Entry as TJSONObject;
+      var R := Draft.Add;
+      R.Enabled := Obj.GetValue<Boolean>('enabled');
+      R.FieldName := Obj.GetValue<string>('field');
+      R.Operator := TUniColorRuleOperator(EnumIndex(Obj,'op',Ord(High(TUniColorRuleOperator))));
+      R.Value := Obj.GetValue<string>('value');
+      R.Scope := TUniColorRuleScope(EnumIndex(Obj,'scope',Ord(High(TUniColorRuleScope))));
+      R.TargetColumn := Obj.GetValue<string>('target');
+      R.UseBackgroundColor := Obj.GetValue<Boolean>('useBackground');
+      R.BackgroundColor := Color(Obj.GetValue<string>('background'));
+      R.UseTextColor := Obj.GetValue<Boolean>('useText');
+      R.TextColor := Color(Obj.GetValue<string>('text'));
+      R.UseThemeColors := Obj.GetValue<Boolean>('theme');
+      R.ThemeTone := TUniColorRuleThemeTone(EnumIndex(Obj,'tone',Ord(High(TUniColorRuleThemeTone))));
+    end;
+    Assign(Draft);
+  finally Draft.Free; end;
 end;
 
 constructor TUniColorRules.Create(AOwner: TPersistent);

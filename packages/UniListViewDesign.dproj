@@ -189,6 +189,8 @@
         <DCCReference Include="fmx.dcp"/>
         <DCCReference Include="designide.dcp"/>
         <DCCReference Include="UniListViewRuntime.dcp"/>
+        <DCCReference Include="..\design\UniList.DesignDialog.pas"/>
+        <DCCReference Include="..\design\UniList.DesignEditors.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>

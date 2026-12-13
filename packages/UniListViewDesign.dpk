@@ -11,4 +11,8 @@ requires
   designide,
   UniListViewRuntime;
 
+contains
+UniList.DesignDialog in '..\design\UniList.DesignDialog.pas',
+UniList.DesignEditors in '..\design\UniList.DesignEditors.pas';
+
 end.

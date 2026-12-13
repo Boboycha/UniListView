@@ -18,6 +18,8 @@ uses
   UniList.Rules in '..\src\UniList.Rules.pas',
   UniList.Search in '..\src\UniList.Search.pas',
   UniList.Control in '..\src\UniList.Control.pas',
+  UniList.Editors in '..\src\UniList.Editors.pas',
+  UniList.RuleEditor in '..\src\UniList.RuleEditor.pas',
   UniList.Popup in '..\src\UniList.Popup.pas',
   UniList.DropDown in '..\src\UniList.DropDown.pas',
   UniList.Lookup in '..\src\UniList.Lookup.pas',

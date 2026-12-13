@@ -3,7 +3,7 @@
 interface
 
 uses
-  System.Classes, System.SysUtils, System.UITypes, FMX.Types;
+  System.Classes, System.SysUtils, System.UITypes, System.JSON, System.Math, FMX.Types, UniList.Items;
 
 type
   TUniViewMode = (uvmCards, uvmList);
@@ -17,8 +17,23 @@ type
   TUniCardRole = (ucrAuto, ucrTitle, ucrSubtitle, ucrDetail, ucrTrailing,
     ucrHidden);
 
+  TUniHighlightMode = (uhmAtLeast, uhmBelow, uhmTextEquals);
+  TUniHighlightLevel = (uhlNone, uhlNormal, uhlWarning, uhlDanger);
+
+  TUniHighlight = record
+    Warn, Danger: string;
+    Below, WholeRow, TextEquals: Boolean;
+    class function TryNumber(const S: string; out N: Double): Boolean; static;
+    procedure Validate(const Caption: string);
+    procedure WriteTo(Field: TJSONObject);
+    class function ReadFrom(Field: TJSONValue): TUniHighlight; static;
+    function Evaluate(Item: TUniListItem; const FieldName: string): TUniHighlightLevel;
+  end;
+
   TUniListColumn = class(TCollectionItem)
   private
+    FHighlight: TUniHighlight;
+    FHighlightField: string;
     FLayoutID: string;
     FFieldName: string;
     FCaption: string;
@@ -42,6 +57,13 @@ type
     FFilterValue: string;
     FWrapText: Boolean;
     FMaxLines: Integer;
+    function GetHighlightMode: TUniHighlightMode;
+    procedure SetHighlightMode(Value: TUniHighlightMode);
+    procedure SetHighlightField(const Value: string);
+    procedure SetHighlightWarning(const Value: string);
+    procedure SetHighlightDanger(const Value: string);
+    procedure SetHighlightWholeRow(Value: Boolean);
+    procedure SetHighlight(const Value: TUniHighlight);
     procedure SetLayoutID(const Value: string);
     procedure SetFieldName(const Value: string);
     procedure SetCaption(const Value: string);
@@ -68,6 +90,8 @@ type
   public
     constructor Create(Collection: TCollection); override;
     procedure Assign(Source: TPersistent); override;
+    property Highlight: TUniHighlight read FHighlight write SetHighlight;
+    function HighlightLevel(Item: TUniListItem): TUniHighlightLevel;
   published
     property LayoutID: string read FLayoutID write SetLayoutID;
     property FieldName: string read FFieldName write SetFieldName;
@@ -96,6 +120,12 @@ type
     property FooterFormat: string read FFooterFormat write SetFooterFormat;
     property FilterOperator: TUniFilterOperator read FFilterOperator
       write SetFilterOperator default ufoContains;
+    property HighlightMode: TUniHighlightMode read GetHighlightMode write SetHighlightMode default uhmAtLeast;
+    property HighlightWarning: string read FHighlight.Warn write SetHighlightWarning;
+    property HighlightDanger: string read FHighlight.Danger write SetHighlightDanger;
+    property HighlightWholeRow: Boolean read FHighlight.WholeRow write SetHighlightWholeRow default False;
+    // Optional raw numeric input for columns displaying preformatted strings.
+    property HighlightField: string read FHighlightField write SetHighlightField;
     property FilterValue: string read FFilterValue write SetFilterValue;
     property WrapText: Boolean read FWrapText write SetWrapText default False;
     property MaxLines: Integer read FMaxLines write SetMaxLines default 0;
@@ -115,6 +145,133 @@ type
   end;
 
 implementation
+
+class function TUniHighlight.TryNumber(const S: string; out N: Double): Boolean;
+begin
+  Result := (S.Trim <> '') and TryStrToFloat(S.Replace(',','.'),N,TFormatSettings.Invariant) and
+    not IsNan(N) and not IsInfinite(N);
+end;
+
+procedure TUniHighlight.Validate(const Caption: string);
+var W, D: Double;
+begin
+  if TextEquals then
+  begin
+    if (Warn <> '') and (Warn.ToUpperInvariant = Danger.ToUpperInvariant) then
+      raise Exception.Create('Для «' + Caption + '» задайте разные значения жёлтого и красного.');
+    Exit;
+  end;
+  if ((Warn <> '') and not TryNumber(Warn, W)) or
+     ((Danger <> '') and not TryNumber(Danger, D)) then
+    raise Exception.Create('Для «' + Caption + '» задайте числовые пороги.');
+  if (Warn <> '') and (Danger <> '') then
+  begin
+    if Below and (D >= W) then
+      raise Exception.Create('Для «' + Caption + '» красный порог должен быть ниже жёлтого.');
+    if not Below and (D <= W) then
+      raise Exception.Create('Для «' + Caption + '» красный порог должен быть выше жёлтого.');
+  end;
+end;
+
+procedure TUniHighlight.WriteTo(Field: TJSONObject);
+begin
+  Field.AddPair('warn', Warn);
+  Field.AddPair('danger', Danger);
+  if TextEquals then Field.AddPair('textEquals', TJSONBool.Create(True));
+  if WholeRow then Field.AddPair('wholeRow', TJSONBool.Create(True));
+  if Below then Field.AddPair('below', TJSONBool.Create(True));
+end;
+
+class function TUniHighlight.ReadFrom(Field: TJSONValue): TUniHighlight;
+begin
+  Result.Warn := Field.GetValue<string>('warn','');
+  Result.Danger := Field.GetValue<string>('danger','');
+  Result.TextEquals := Field.GetValue<Boolean>('textEquals',False);
+  Result.WholeRow := Field.GetValue<Boolean>('wholeRow',False);
+  Result.Below := Field.GetValue<Boolean>('below',False);
+end;
+
+function TUniHighlight.Evaluate(Item: TUniListItem; const FieldName: string): TUniHighlightLevel;
+var N, Limit: Double; S: string;
+  function Hit(const Threshold: string): Boolean;
+  begin
+    if not TryNumber(Threshold,Limit) then Exit(False);
+    if Below then Result := N < Limit else Result := N >= Limit;
+  end;
+begin
+  Result := uhlNone;
+  if (Item = nil) or ((Warn = '') and (Danger = '')) then Exit;
+  if TextEquals then
+  begin
+    S := Item.FieldAsString(FieldName).Trim.ToUpperInvariant;
+    if (Danger <> '') and (S = Danger.ToUpperInvariant) then Exit(uhlDanger);
+    if (Warn <> '') and (S = Warn.ToUpperInvariant) then Exit(uhlWarning);
+    Exit;
+  end;
+  var Data := Item.Fields[FieldName];
+  if Data.IsEmpty then Exit;
+  if Data.IsType<Double> then N := Data.AsType<Double>
+  else if not TryNumber(Data.ToString,N) then Exit;
+  if IsNan(N) or IsInfinite(N) then Exit;
+  if Hit(Danger) then Exit(uhlDanger);
+  if Hit(Warn) then Exit(uhlWarning);
+  if not WholeRow then Result := uhlNormal;
+end;
+
+function TUniListColumn.GetHighlightMode: TUniHighlightMode;
+begin
+  if FHighlight.TextEquals then Exit(uhmTextEquals);
+  if FHighlight.Below then Exit(uhmBelow);
+  Result := uhmAtLeast;
+end;
+
+procedure TUniListColumn.SetHighlightMode(Value: TUniHighlightMode);
+begin
+  if GetHighlightMode = Value then Exit;
+  FHighlight.TextEquals := Value = uhmTextEquals;
+  FHighlight.Below := Value = uhmBelow;
+  Changed(False);
+end;
+
+procedure TUniListColumn.SetHighlightField(const Value: string);
+begin
+  if FHighlightField = Value then Exit;
+  FHighlightField := Value;
+  Changed(False);
+end;
+
+procedure TUniListColumn.SetHighlightWarning(const Value: string);
+begin
+  if FHighlight.Warn = Value then Exit;
+  FHighlight.Warn := Value;
+  Changed(False);
+end;
+
+procedure TUniListColumn.SetHighlightDanger(const Value: string);
+begin
+  if FHighlight.Danger = Value then Exit;
+  FHighlight.Danger := Value;
+  Changed(False);
+end;
+
+procedure TUniListColumn.SetHighlightWholeRow(Value: Boolean);
+begin
+  if FHighlight.WholeRow = Value then Exit;
+  FHighlight.WholeRow := Value;
+  Changed(False);
+end;
+
+procedure TUniListColumn.SetHighlight(const Value: TUniHighlight);
+begin
+  FHighlight := Value;
+  Changed(False);
+end;
+
+function TUniListColumn.HighlightLevel(Item: TUniListItem): TUniHighlightLevel;
+begin
+  if FHighlightField <> '' then Result := FHighlight.Evaluate(Item,FHighlightField)
+  else Result := FHighlight.Evaluate(Item,FFieldName);
+end;
 
 constructor TUniListColumn.Create(Collection: TCollection);
 begin
@@ -348,6 +505,8 @@ begin
     FFooterAggregate := TUniListColumn(Source).FooterAggregate;
     FFooterText := TUniListColumn(Source).FooterText;
     FFooterFormat := TUniListColumn(Source).FooterFormat;
+    FHighlight := TUniListColumn(Source).Highlight;
+    FHighlightField := TUniListColumn(Source).HighlightField;
     FFilterOperator := TUniListColumn(Source).FilterOperator;
     FFilterValue := TUniListColumn(Source).FilterValue;
     FWrapText := TUniListColumn(Source).WrapText;
