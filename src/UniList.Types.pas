@@ -38,7 +38,8 @@ type
     uviStar,
     uviStarFilled,
     uviGitlab,
-    uviCopy
+    uviCopy,
+    uviCancel
   );
 
   TUniItemActionEvent = procedure(Sender: TObject; const AItemIndex: Integer;

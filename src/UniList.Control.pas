@@ -209,6 +209,7 @@ type
     FSelectedIndex: Integer;
     FHotHit: TUniCardHit;
     FPressedHit: TUniCardHit;
+    FPressedActionID: string;
     FMouseDownPos: TPointF;
     FMouseDownScroll: TPointF;
     FPanning: Boolean;
@@ -2116,6 +2117,7 @@ begin
      (IconValue <= Ord(High(TUniVectorIcon))) then
     Exit(TUniVectorIcon(IconValue));
   if IconName = 'gitlab' then Result := uviGitlab
+  else if IconName = 'cancel' then Result := uviCancel
   else if IconName = 'copy' then Result := uviCopy
   else if IconName = 'edit' then Result := uviEdit
   else if IconName = 'delete' then Result := uviDelete
@@ -2142,6 +2144,7 @@ begin
      (IconValue <= Ord(High(TUniVectorIcon))) then
     Exit(TUniVectorIcon(IconValue));
   if IconName = 'gitlab' then Result := uviGitlab
+  else if IconName = 'cancel' then Result := uviCancel
   else if IconName = 'copy' then Result := uviCopy
   else if IconName = 'edit' then Result := uviEdit
   else if IconName = 'delete' then Result := uviDelete
@@ -5671,6 +5674,8 @@ begin
     Exit;
   end;
   FPressedHit := HitTestAt(FMouseDownPos);
+  if FPressedHit.Kind = uchAction then
+    FPressedActionID := FItems[FPressedHit.ItemIndex].ID;
   FHeaderDragColumn := -1;
   FHeaderDropColumn := -1;
   FHeaderDragActive := False;
@@ -5990,7 +5995,10 @@ begin
       ActionEnabled(FItems[Hit.ItemIndex], FActions[Hit.ActionIndex]) then
     begin
       CardAction := FActions[Hit.ActionIndex];
-      if Assigned(CardAction.Action) then
+      // A live list may have reused the pressed row for a different item.
+      if FItems[Hit.ItemIndex].ID <> FPressedActionID then
+        FPressedHit := TUniCardHit.None
+      else if Assigned(CardAction.Action) then
       begin
         (* Ведём себя как обычный клик по строке (выбор + OnItemClick),
            чтобы обработчики, читающие текущее выделение (а не ActionItemIndex

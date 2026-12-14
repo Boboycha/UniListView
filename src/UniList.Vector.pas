@@ -40,6 +40,11 @@ begin
   M := C.X + S * 0.34;
 
   case AIcon of
+    uviCancel:
+      begin
+        ACanvas.DrawLine(R.TopLeft, R.BottomRight, P);
+        ACanvas.DrawLine(PointF(R.Left, R.Bottom), PointF(R.Right, R.Top), P);
+      end;
     uviCopy:
       begin
         ACanvas.DrawRoundRect(RectF(L, T, M - S * 0.16, B - S * 0.16),
