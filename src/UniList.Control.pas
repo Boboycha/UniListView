@@ -15,6 +15,8 @@ uses
   UniList.Columns, UniList.Theme, UniList.Rules, UniList.Search;
 
 type
+  TUniPrepareEditEvent = procedure(Sender: TObject; AItem: TUniListItem;
+    const AFieldName: string; var AText: string; var APassword, AAllow: Boolean) of object;
   TUniValidateEditEvent = procedure(Sender: TObject; AItem: TUniListItem;
     const AFieldName: string; var AValue: TValue; var AError: string) of object;
   TUniFieldEditedEvent = procedure(Sender: TObject; AItem: TUniListItem;
@@ -75,6 +77,8 @@ type
     FEditOriginal: TValue;
     FEditError: string;
     FCommittingEdit: Boolean;
+    FCommitOnMouseWheel: Boolean;
+    FOnPrepareEdit: TUniPrepareEditEvent;
     FOnValidateEdit: TUniValidateEditEvent;
     FOnFieldEdited: TUniFieldEditedEvent;
     FItems: TUniListItems;
@@ -255,6 +259,7 @@ type
     FThemeName: string;
     FThemeVariant: TUniThemeVariant;
     FHeaderColor: TAlphaColor;
+    FListRowColor: TAlphaColor;
     FAlternateRowColor: TAlphaColor;
     FFooterColor: TAlphaColor;
     FGridColor: TAlphaColor;
@@ -594,6 +599,9 @@ type
     function BeginFieldEdit(const AItemIndex: Integer; const AFieldName: string): Boolean;
     function CommitEdit: Boolean;
     procedure CancelEdit;
+    property CommitOnMouseWheel: Boolean read FCommitOnMouseWheel write FCommitOnMouseWheel;
+    // Password masks the editor only. Use OnValidateEdit to mask stored fields.
+    property OnPrepareEdit: TUniPrepareEditEvent read FOnPrepareEdit write FOnPrepareEdit;
     property Editing: Boolean read GetEditing;
     property EditText: string read GetEditText write SetEditText;
     property EditError: string read FEditError;
@@ -832,6 +840,8 @@ type
     property SecondaryTextColor: TAlphaColor read FSecondaryTextColor write FSecondaryTextColor default $FF6B7280;
     property AccentColor: TAlphaColor read FAccentColor write FAccentColor default $FF3B82F6;
     property HeaderColor: TAlphaColor read FHeaderColor write FHeaderColor;
+    // Zero inherits CardColor. Only the list renderer uses this override.
+    property ListRowColor: TAlphaColor read FListRowColor write FListRowColor default 0;
     property AlternateRowColor: TAlphaColor read FAlternateRowColor write FAlternateRowColor;
     property FooterColor: TAlphaColor read FFooterColor write FFooterColor;
     property GridColor: TAlphaColor read FGridColor write FGridColor;
@@ -4778,30 +4788,21 @@ procedure TUniListView.DrawListActions(const ACanvas: IUniCanvas;
   const ABackgroundColor: TAlphaColor);
 var
   ActionIndex: Integer;
-  ActionRect, IconRect, PanelRect: TRectF;
+  ActionRect, IconRect: TRectF;
   IconColor: TAlphaColor;
   IsHot, IsPressed: Boolean;
   Item: TUniListItem;
   Paint: IUniPaint;
-  PanelWidth: Single;
 begin
   if (AItemIndex < 0) or (AItemIndex >= FItems.Count) then
     Exit;
   Item := FItems[AItemIndex];
-  PanelWidth := ListActionsWidth(Item);
-  if PanelWidth <= 0 then
+  if not AreActionsVisibleForItem(AItemIndex) or (ListActionsWidth(Item) <= 0) then
     Exit;
 
   Paint := TUniPaintFactory.Create;
   Paint.AntiAlias := True;
   Paint.Style := TUniPaintStyle.Fill;
-  Paint.Color := ABackgroundColor;
-  PanelRect := RectF(Width - PanelWidth, ARowRect.Top,
-    Width, ARowRect.Bottom);
-  ACanvas.DrawRect(PanelRect, Paint);
-  if not AreActionsVisibleForItem(AItemIndex) then
-    Exit;
-
   for ActionIndex := FActions.Count - 1 downto 0 do
     if ActionDisplayed(AItemIndex, FActions[ActionIndex]) then
     begin
@@ -4917,6 +4918,8 @@ begin
     Paint.Color := RowBackground
   else if Odd(AIndex) then
     Paint.Color := FAlternateRowColor
+  else if FListRowColor <> 0 then
+    Paint.Color := FListRowColor
   else
     Paint.Color := FCardColor;
   EffectiveRowBackground := Paint.Color;
@@ -4929,7 +4932,7 @@ begin
     ActionsLeft := Width;
   Font := CreateTextFont(FFontSize);
   LineHeight := FFontSize + 4;
-  FrozenRight := Min(Width, FrozenColumnsRight);
+  FrozenRight := Min(ActionsLeft, FrozenColumnsRight);
   if CheckBoxesVisible and not FTreeMode then
   begin
     TreeCheck := ListCheckRect(AIndex, FirstVisibleColumnIndex, R);
@@ -4940,7 +4943,7 @@ begin
   for DrawPass := 0 to 1 do
   begin
     if DrawPass = 0 then
-      PassClip := RectF(FrozenRight, R.Top, Width, R.Bottom)
+      PassClip := RectF(FrozenRight, R.Top, ActionsLeft, R.Bottom)
     else
       PassClip := RectF(0, R.Top, FrozenRight, R.Bottom);
     ACanvas.Save;
@@ -4970,20 +4973,15 @@ begin
         if FieldBackground(FItems[ItemIndex],FColumns[ColumnIndex],CellBackground) then
           UseCellBackground := True;
         Paint.Style := TUniPaintStyle.Fill;
-        if ItemIndex = FSelectedIndex then
-          Paint.Color := FCardSelectedColor
-        else if FHotHit.ItemIndex = ItemIndex then
-          Paint.Color := FCardHotColor
-        else if UseCellBackground then
-          Paint.Color := CellBackground
-        else if UseRowBackground then
-          Paint.Color := RowBackground
-        else if Odd(AIndex) then
-          Paint.Color := FAlternateRowColor
-        else
-          Paint.Color := FCardColor;
+        // The row already spans the cells, unused space and action strip.
+        // Painting it again would darken translucent backgrounds.
         UniPerfInc(upcDrawRowColumns);
-        ACanvas.DrawRect(CellRect, Paint);
+        if UseCellBackground and (ItemIndex <> FSelectedIndex) and
+           (FHotHit.ItemIndex <> ItemIndex) then
+        begin
+          Paint.Color := CellBackground;
+          ACanvas.DrawRect(CellRect, Paint);
+        end;
         if UseCellText or UseRowText then
           Paint.Color := CellText
         else
@@ -6046,7 +6044,16 @@ const
 var
   PerfTimer: TUniPerfScope;
 begin
-  CancelEdit;
+  if FCommitOnMouseWheel then
+  begin
+    if not CommitEdit then
+    begin
+      Handled := True;
+      Exit;
+    end;
+  end
+  else
+    CancelEdit;
   PerfTimer := TUniPerfScope.Start(upcScroll);
   try
   inherited;
@@ -6109,7 +6116,11 @@ begin
   FEditField := '';
   FEditOriginal := TValue.Empty;
   FEditError := '';
-  if FCellEditor <> nil then FCellEditor.Visible := False;
+  if FCellEditor <> nil then
+  begin
+    FCellEditor.Visible := False;
+    if FCellEditor.Password then FCellEditor.Text := '';
+  end;
   if FEditorBackground <> nil then FEditorBackground.Visible := False;
   Redraw;
 end;
@@ -6309,6 +6320,16 @@ begin
   if FViewMode = uvmList then Bounds := EditCellRect(ItemIndex, ColumnIndex)
   else Bounds := CardEditRect(ItemIndex, AFieldName);
   if Bounds.IsEmpty then Exit;
+  var InitialText := Item.FieldAsString(AFieldName);
+  var Password := False;
+  var Allow := True;
+  if Assigned(FOnPrepareEdit) then
+  begin
+    FOnPrepareEdit(Self, Item, AFieldName, InitialText, Password, Allow);
+    if not Allow or not FEditable or (FItems.IndexOf(Item) <> ItemIndex) or
+      ((ColumnIndex >= 0) and ((ColumnIndex >= FColumns.Count) or
+       (FColumns[ColumnIndex] <> Column))) then Exit;
+  end;
   if FCellEditor = nil then
   begin
     FEditorBackground := TRectangle.Create(Self);
@@ -6323,7 +6344,8 @@ begin
     FCellEditor.OnExit := EditorExit;
   end;
   FCellEditor.SetBounds(Bounds.Left, Bounds.Top, Bounds.Width, Bounds.Height);
-  FCellEditor.Text := Item.FieldAsString(AFieldName);
+  FCellEditor.Password := Password;
+  FCellEditor.Text := InitialText;
   FCellEditor.Hint := '';
   FCellEditor.ShowHint := True;
   FCellEditor.TextSettings.Font.Size := FFontSize;
