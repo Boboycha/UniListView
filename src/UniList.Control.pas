@@ -180,6 +180,7 @@ type
     FColumnChooserVisible: Boolean;
     FColumnChooserRect: TRectF;
     FColumnChooserScroll: Integer;
+    FColumnWheelRemainder: Integer;
     FColumnChooserHotIndex: Integer;
     FColumnChooserColumnIndex: Integer;
     FActions: TUniCardActions;
@@ -1082,6 +1083,7 @@ begin
   FColumnChooserVisible := False;
   FColumnChooserRect := TRectF.Empty;
   FColumnChooserScroll := 0;
+  FColumnWheelRemainder := 0;
   FColumnChooserHotIndex := -1;
   FColumnChooserColumnIndex := -1;
   FItems.OnChanged := ItemsChanged;
@@ -4492,6 +4494,7 @@ begin
   if (FViewMode <> uvmList) or (FColumns.Count = 0) then
     Exit;
   FColumnChooserScroll := 0;
+  FColumnWheelRemainder := 0;
   FColumnChooserHotIndex := -1;
   FColumnChooserColumnIndex := ListHeaderHit(PointF(X - 4, Y - 4));
   UpdateColumnChooserRect(X, Y);
@@ -6042,10 +6045,15 @@ end;
 procedure TUniListView.MouseWheel(Shift: TShiftState; WheelDelta: Integer;
   var Handled: Boolean);
 const
+  WHEEL_UNIT = 120;
   STEP = 48;
 var
   PerfTimer: TUniPerfScope;
+  Delta, OldX, OldY: Single;
+  Accumulated: Int64;
+  MaxFirst, First: Integer;
 begin
+  if WheelDelta = 0 then Exit;
   if FCommitOnMouseWheel then
   begin
     if not CommitEdit then
@@ -6058,25 +6066,40 @@ begin
     CancelEdit;
   PerfTimer := TUniPerfScope.Start(upcScroll);
   try
-  inherited;
-  ClearHoverState;
-  if FColumnChooserVisible then
-  begin
-    FColumnChooserScroll := EnsureRange(FColumnChooserScroll - Sign(WheelDelta),
-      0, Max(0, FColumns.Count + 2 -
-      Max(1, Trunc((FColumnChooserRect.Height - 12) / 30))));
-    FColumnChooserHotIndex := -1;
-    Redraw;
+    inherited;
+    if Handled then Exit;
     Handled := True;
-    Exit;
-  end;
-  if (ssShift in Shift) or (FScrollMode = usmHorizontal) then
-    FScrollX := FScrollX - Sign(WheelDelta) * STEP
-  else
-    FScrollY := FScrollY - Sign(WheelDelta) * STEP;
-  ClampScroll;
-  Redraw;
-  Handled := True;
+    ClearHoverState;
+    if FColumnChooserVisible then
+    begin
+      if ssHorizontal in Shift then Exit;
+      MaxFirst := Max(0, FColumns.Count + 3 -
+        Max(1, Trunc((FColumnChooserRect.Height - 12) / 30)));
+      Accumulated := Int64(FColumnWheelRemainder) - WheelDelta;
+      First := EnsureRange(FColumnChooserScroll + Integer(Accumulated div WHEEL_UNIT),
+        0, MaxFirst);
+      FColumnWheelRemainder := Accumulated mod WHEEL_UNIT;
+      if ((First = 0) and (FColumnWheelRemainder < 0)) or
+         ((First = MaxFirst) and (FColumnWheelRemainder > 0)) then
+        FColumnWheelRemainder := 0;
+      if First <> FColumnChooserScroll then
+      begin
+        FColumnChooserScroll := First;
+        FColumnChooserHotIndex := -1;
+        Redraw;
+      end;
+      Exit;
+    end;
+    // Keep fractional trackpad motion and the existing 48 points per wheel notch.
+    Delta := (WheelDelta / WHEEL_UNIT) * STEP;
+    OldX := FScrollX;
+    OldY := FScrollY;
+    if (Shift * [ssHorizontal, ssShift] <> []) or (FScrollMode = usmHorizontal) then
+      FScrollX := FScrollX - Delta
+    else
+      FScrollY := FScrollY - Delta;
+    ClampScroll;
+    if (OldX <> FScrollX) or (OldY <> FScrollY) then Redraw;
   finally
     PerfTimer.Stop;
   end;
