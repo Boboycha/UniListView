@@ -451,6 +451,8 @@ type
     procedure RebuildTree;
     procedure RebuildCardTreeVisibleSet;
     procedure BuildCardTreeBreadcrumbs;
+    procedure SetCardTreeBreadcrumbSpacing(const Value: Single);
+    procedure SetCardTreeBreadcrumbSeparator(const Value: string);
     procedure CalculateCardTreeLayout;
     procedure DrawCardTreeChrome(const ACanvas: IUniCanvas);
     function CardTreeActive: Boolean;
@@ -772,13 +774,13 @@ type
     property CardTreeBreadcrumbHeight: Single read FCardTreeBreadcrumbHeight
       write FCardTreeBreadcrumbHeight;
     property CardTreeBreadcrumbSpacing: Single read FCardTreeBreadcrumbSpacing
-      write FCardTreeBreadcrumbSpacing;
+      write SetCardTreeBreadcrumbSpacing;
     property CardTreeBreadcrumbTextColor: TAlphaColor
       read FCardTreeBreadcrumbTextColor write FCardTreeBreadcrumbTextColor;
     property CardTreeBreadcrumbHotColor: TAlphaColor
       read FCardTreeBreadcrumbHotColor write FCardTreeBreadcrumbHotColor;
     property CardTreeBreadcrumbSeparator: string read FCardTreeBreadcrumbSeparator
-      write FCardTreeBreadcrumbSeparator;
+      write SetCardTreeBreadcrumbSeparator;
     property TreeKeyField: string read FTreeKeyField write SetTreeKeyField;
     property TreeParentField: string read FTreeParentField write SetTreeParentField;
     property TreeColumn: string read FTreeColumn write SetTreeColumn;
@@ -5442,7 +5444,7 @@ begin
      FCardTreeShowBreadcrumbs and (P.Y <= FCardTreeBreadcrumbHeight) then
   begin
     if FCardTreeShowBackButton and CardTreeCanNavigateBack and
-       (P.X <= FContentPadding + FCardTreeNavigationIconSize +
+       (P.X < FContentPadding + FCardTreeNavigationIconSize +
          CARD_TREE_ICON_PADDING) then
     begin
       Result.Kind := uchCardTreeBack;
@@ -8052,7 +8054,20 @@ begin
     Depths.Free;
     Indices.Free;
   end;
-  BuildCardTreeBreadcrumbs;
+end;
+
+procedure TUniListView.SetCardTreeBreadcrumbSpacing(const Value: Single);
+begin
+  if SameValue(FCardTreeBreadcrumbSpacing, Value) then Exit;
+  FCardTreeBreadcrumbSpacing := Value;
+  InvalidateLayout(True);
+end;
+
+procedure TUniListView.SetCardTreeBreadcrumbSeparator(const Value: string);
+begin
+  if FCardTreeBreadcrumbSeparator = Value then Exit;
+  FCardTreeBreadcrumbSeparator := Value;
+  InvalidateLayout(True);
 end;
 
 procedure TUniListView.BuildCardTreeBreadcrumbs;
@@ -8060,17 +8075,42 @@ var
   Path: TList<Integer>;
   ItemIndex: Integer;
   BreadcrumbIndex: Integer;
-  AvailableWidth: Single;
-  TotalWidth: Single;
+  Font: IUniFont;
+  StartX, Gap: Single;
+
+  function PlaceBreadcrumbs: Single;
+  var
+    I: Integer;
+    X: Single;
+  begin
+    X := StartX;
+    for I := 0 to High(FCardTreeBreadcrumbs) do
+    begin
+      if I > 0 then X := X + Gap;
+      with FCardTreeBreadcrumbs[I] do
+      begin
+        Bounds := RectF(X, 0, X + Font.MeasureText(Caption), FCardTreeBreadcrumbHeight);
+        X := Bounds.Right;
+      end;
+    end;
+    Result := X;
+  end;
+
 begin
   UniPerfInc(upcCardTreeBreadcrumbBuild);
   SetLength(FCardTreeBreadcrumbs, 0);
   if not FCardTreeShowBreadcrumbs or not CardTreeNavigationPresentation then
     Exit;
+  Font := CreateTextFont(FFontSize);
+  StartX := FContentPadding;
+  if FCardTreeShowBackButton and CardTreeCanNavigateBack then
+    StartX := StartX + FCardTreeNavigationIconSize + CARD_TREE_ICON_PADDING;
+  Gap := Font.MeasureText(FCardTreeBreadcrumbSeparator) + 2 * FCardTreeBreadcrumbSpacing;
   if (FSearchEngine <> nil) and (FSearchEngine.SearchText <> '') then
   begin
     SetLength(FCardTreeBreadcrumbs, 1);
     FCardTreeBreadcrumbs[0].Caption := 'Search Results';
+    PlaceBreadcrumbs;
     Exit;
   end;
   Path := TList<Integer>.Create;
@@ -8103,21 +8143,7 @@ begin
         FCardTreeBreadcrumbs[BreadcrumbIndex].Caption := TreeItemKey(ItemIndex);
       Inc(BreadcrumbIndex);
     end;
-    AvailableWidth := Width - FContentPadding * 2;
-    if FCardTreeShowBackButton and CardTreeCanNavigateBack then
-      AvailableWidth := AvailableWidth - FCardTreeNavigationIconSize -
-        CARD_TREE_ICON_PADDING;
-    TotalWidth := 0;
-    for BreadcrumbIndex := 0 to High(FCardTreeBreadcrumbs) do
-    begin
-      TotalWidth := TotalWidth + EstimateTextWidth(
-        FCardTreeBreadcrumbs[BreadcrumbIndex].Caption, FFontSize);
-      if BreadcrumbIndex < High(FCardTreeBreadcrumbs) then
-        TotalWidth := TotalWidth + EstimateTextWidth(
-          FCardTreeBreadcrumbSeparator, FFontSize) +
-          FCardTreeBreadcrumbSpacing * 2;
-    end;
-    if (TotalWidth > AvailableWidth) and
+    if (PlaceBreadcrumbs > Width - FContentPadding) and
        (Length(FCardTreeBreadcrumbs) > 4) then
     begin
       FCardTreeBreadcrumbs[1].NodeId := '';
@@ -8127,6 +8153,7 @@ begin
       FCardTreeBreadcrumbs[3] :=
         FCardTreeBreadcrumbs[High(FCardTreeBreadcrumbs)];
       SetLength(FCardTreeBreadcrumbs, 4);
+      PlaceBreadcrumbs;
     end;
   finally
     Path.Free;
@@ -8150,6 +8177,7 @@ var
 begin
   if not CardTreeActive then
     Exit;
+  BuildCardTreeBreadcrumbs;
   UniPerfInc(upcCardTreeLayoutRecalculate);
   case FCardTreeMode of
     ctmExplorer:
@@ -8279,13 +8307,10 @@ begin
         (FCardTreeBreadcrumbHeight + FCardTreeNavigationIconSize) * 0.5);
       DrawVectorIcon(ACanvas, uviChevronLeft, IconRect,
         ResolveIconColor(FCardTreeNavigationIconColor), 1.5);
-      TextX := IconRect.Right + CARD_TREE_ICON_PADDING;
     end;
     for BreadcrumbIndex := 0 to High(FCardTreeBreadcrumbs) do
     begin
-      FCardTreeBreadcrumbs[BreadcrumbIndex].Bounds := RectF(TextX, 0,
-        TextX + EstimateTextWidth(FCardTreeBreadcrumbs[BreadcrumbIndex].Caption,
-          FFontSize), FCardTreeBreadcrumbHeight);
+      TextX := FCardTreeBreadcrumbs[BreadcrumbIndex].Bounds.Left;
       if BreadcrumbIndex = FCardTreeHotBreadcrumb then
         Paint.Color := FCardTreeBreadcrumbHotColor
       else
@@ -8298,8 +8323,6 @@ begin
       begin
         ACanvas.DrawSimpleText(FCardTreeBreadcrumbSeparator, TextX,
           (FCardTreeBreadcrumbHeight + FFontSize) * 0.5, Font, Paint);
-        TextX := TextX + EstimateTextWidth(FCardTreeBreadcrumbSeparator,
-          FFontSize) + FCardTreeBreadcrumbSpacing;
       end;
     end;
   end;
